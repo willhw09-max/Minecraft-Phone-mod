@@ -1,6 +1,6 @@
 # Security
 
-If you find a security issue, please don't post someone's IP address, account token, a private invite or other people's private information in a public issue.
+If you find a security issue, please don't post someone's IP address, account token, a pairing code, device file, private invite or other people's private information in a public issue.
 
 Use the repository's private security advisory reporting if it's available. Otherwise, open an issue saying you'd like to report a security issue, without including the sensitive details.
 

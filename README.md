@@ -2,22 +2,22 @@
 
 I saw iVeggie's phone mod in Minecraft and wanted to make a phone I could hold and use while walking around my world. Pocket is my own take on it. You can make a video call while your friends are on different servers, take selfies, record clips or challenge someone to a game.
 
-This is a **1.9.0 beta**. Start with [what changed](CHANGES.md), the [user guide](GUIDE.md) or the [relay guide](RELAY.md).
+This is a **1.10.0 beta**. Start with [what changed](CHANGES.md), the [user guide](GUIDE.md) or the [relay guide](RELAY.md).
 
-## New in 1.9.0
+## New in 1.10.0
 
 I did use some vibe coding assistance on this update. I also wanted the phone to support more powerful custom local LLMs, so you aren’t limited to the two models included with Pocket.
 
-Try eight new Arcade games, watch a friend's round with their permission, move icons between Home pages or set a six-digit passcode. The camera can now record with optional mic audio and trim a copy. See [the full feature list](CHANGES.md) for nearby sharing, new apps and performance controls.
+**Pair two hosts from Settings → Wi-Fi & calling.** One person creates a private code, their friend pastes it and the first person approves. Each keeps their own phone number and relay. Both PCs need a shared LAN or a configured private VPN. See the [pairing walkthrough](PAIRING.md).
 
 ## Choose one download
 
 | File | What's included |
 | --- | --- |
-| Pocket-1.9.0-mc1.21.11.jar | 1.21.11 with both local models |
-| Pocket-1.9.0-mc1.21.11-slim.jar | 1.21.11 without model files |
-| Pocket-1.9.0.jar | 26.3 plus Qwen2.5 0.5B and 1.5B model files |
-| Pocket-1.9.0-slim.jar | 26.3 without model files |
+| Pocket-1.10.0-mc1.21.11.jar | 1.21.11 with both local models |
+| Pocket-1.10.0-mc1.21.11-slim.jar | 1.21.11 without model files |
+| Pocket-1.10.0.jar | 26.3 plus Qwen2.5 0.5B and 1.5B model files |
+| Pocket-1.10.0-slim.jar | 26.3 without model files |
 
 The slim JAR contains the complete phone. Both editions include the offline Minecraft guide. Conversational AI requires a local Ollama runner. See [Assistant setup](ASSISTANT.md).
 
@@ -38,9 +38,9 @@ The slim JAR contains the complete phone. Both editions include the offline Mine
 
 ## Calling across servers
 
-Each friend needs Pocket on their client. The Minecraft servers need no Pocket installation. On a trusted LAN or an existing private VPN, open **Settings → Wi-Fi & calling → Host**, start hosting and create an invite for each friend's exact username. Friends can review and paste their invites under **Join**. All players must be able to reach the same relay. A standalone TLS relay can also serve remote friends. See [setup](RELAY.md) and [how calling works](CALLING.md).
+Install Pocket on each player's client. The Minecraft servers need no mod. Paired phones can call each other directly while both are online. For groups, choose **Wi-Fi & calling → Guest invites & hosting** and give each friend an invite for their exact username. They open the same menu and select **Join**. See [relay setup](RELAY.md) and [how calling works](CALLING.md).
 
-Only share invites privately with people you trust. The host sees network addresses and can read messages and call media. A seven-digit number only works on its own relay. A running relay can queue messages for offline contacts. Online status reflects the relay connection. See [privacy](PRIVACY.md).
+Share codes and invitations privately. A shared host can see network addresses and read relayed messages and call media. Numbers work inside a relay or with a paired contact. A running shared relay can queue messages for offline contacts. Paired connections require both friends online. See [privacy](PRIVACY.md).
 
 ## Beta feedback
 

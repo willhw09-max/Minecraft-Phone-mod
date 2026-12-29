@@ -13,6 +13,15 @@ The notification center can display senders, invitations and message previews on
 
 When you explicitly choose **Save network** on Windows, Pocket stores one standalone TLS invitation per game folder and player in `pocket/saved-relays` using Windows user-scoped data protection. The invitation includes the relay login token. Anyone using your Windows sign-in could reconnect as you. Saving is off by default. Forget removes the local record and leaves active connections and the relay account in place. Clipboard history or backups may contain other copies. If an invite has been shared accidentally, ask the operator to replace it.
 
+## Paired phones
+
+- Creating a code shares your chosen private address, listening port, Minecraft name, number, device fingerprint and a temporary secret. The two hosts can see each other's network addresses. A friend can copy the code and your clipboard history can retain it. Approval requires a matching, unexpired secret and a separate decision by the host. Check the fingerprint with your friend before approving.
+- Paired connections use TLS with device certificates. The identity belongs to the local profile. The key in `paired/device.bin` uses the current user's Windows data protection on Windows or owner-only file permissions on supported POSIX systems. The certificate can be reused across restarts. A peer can read and save content you send.
+- `pocket/private-host/owner-<player>/paired/friends.bin` contains names, numbers, device fingerprints, block status, the creator's address and port on the joining phone, and up to 240 recent messages across paired chats with a 12 MB attachment limit in total. This history is unencrypted on disk. Forgetting a phone removes that pairing and chat history locally. The other person's history, backups and separately saved content remain.
+- The selected address is kept in settings for reconnecting. Automatic hosting is opt-in. Stop hosting turns off startup and leaves pairings saved. The phone never requests a Wi-Fi password.
+
+## Sharing safely
+
 Only add people you trust. Never share your relay invite or token publicly, and remember that photos and messages sent to someone else may be copied or saved.
 
 An optional six-digit passcode locks the interface. It does not encrypt files, protect the Minecraft account or stop all call controls. Use the Hidden album for private photos. It cannot retract existing copies such as wallpapers, screenshots, backups or shared attachments.

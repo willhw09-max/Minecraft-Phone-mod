@@ -1,6 +1,8 @@
 # Pocket user guide
 
-See [what changed in 1.9.0](CHANGES.md) for the new controls and [setup](README.md) for installation.
+To connect with a friend, open **Settings → Wi-Fi & calling**. One of you chooses **Create code** and the other chooses **Paste code**. Verify the device, approve the request and open Contacts. Both computers need the same LAN or an existing private VPN. See [pairing and reconnecting](PAIRING.md).
+
+See [what changed in 1.10.0](CHANGES.md) for the new controls and [setup](README.md) for installation.
 
 ## Try the new controls
 
@@ -8,7 +10,7 @@ The bell on Home or Lock opens Notification Center when the status area is free.
 
 Under Settings → Notifications, hide names and previews together or hide only previews. Count-only and hidden-alert choices apply to the lock screen. Incoming calls keep their controls. If the passcode lock is active, caller names are hidden. Choose a clock color and two shortcuts in Settings → Lock Screen. Set an optional six-digit screen lock under Settings → Passcode. The Hidden album uses a separate password.
 
-For multiplayer games, choose Contacts → a friend → Play together. Both players need 1.9.0 to replay. At the result screen, choose Rematch or press Enter. The next match starts once both players agree. Leave cancels a pending request.
+For multiplayer games, choose Contacts → a friend → Play together. Both players need 1.10.0 to replay. At the result screen, choose Rematch or press Enter. The next match starts once both players agree. Leave cancels a pending request.
 
 In Google, use page back to return to the previous site. Both Google and YouTube offer reload and retry. If motion is choppy, try Fast mode. Keeping a Google session is independent of saving a relay invite.
 
@@ -46,7 +48,7 @@ Minecraft’s Controls menu lets you rebind the Pocket keys. The focused phone l
 * **Settings → Wallpaper & case** includes Frog Pond, Night Watch and Creeper, plus six case colors. Select a saved image in Library and press Wallpaper. You can also put a PNG called `wallpaper.png` in the game profile’s `pocket` directory and select Load wallpaper.png. A 720 × 1280 portrait image fits best.
 * Settings → Display offers Automatic, 360p, 720p, 1080p and 4K. The 720p portrait canvas measures 720 × 1280. Higher settings use more memory. The icon files are 192 × 192. The physical area on the monitor still depends on the window size and phone pose.
 * Use **App Store → GET** for 8 Block Pool and Stone Paper Scissors. All eleven of these games ship locally. Eight more are in Arcade. The minus button hides a game from the launcher. The other games are Shipwrecked, Rail Runners, Craftle, Flappy Cluck, Checkers, Slime Trail, Pixel Paddle, Chess and Fence Wars.
-* **Contacts → player → Play together** opens Chess, Checkers, Fence Wars, Shipwrecked, 8 Block Pool or Stone Paper Scissors. Tap Invite in the game. The other player can open the banner or the invitation in Messages. Games are casual, client-simulated matches. Keep both players connected to the same relay. Rounds stay in memory during this game session.
+* **Contacts → player → Play together** opens Chess, Checkers, Fence Wars, Shipwrecked, 8 Block Pool or Stone Paper Scissors. Tap Invite in the game. The other player can open the banner or the invitation in Messages. Games are casual, client-simulated matches. Both players need a live paired connection or the same relay. Rounds stay in memory during this game session.
 * **Clock** uses the computer’s time and includes a stopwatch and timer. Settings also controls dark mode, hand position, sound level, ringtone, Do Not Disturb and blocked players.
 
 ## Photo albums and iOS-style Settings
@@ -81,8 +83,8 @@ FaceTime has a flip control for front/selfie and rear Minecraft views once the g
 * Photo Strip takes three shots. For Panorama, move right between three shots using the overlap guide. It combines frames without automatic alignment. Moments collects recent frames into one image. Portrait softens edges. Tap Photo Hunt to view three goals for this session. The rear, selfie and zoomed rear goals are original interpretations of the counter in the footage.
 * Camera captures the Minecraft view before the phone overlay. Selfie mode uses a close, wide front camera instead of the default distant F5 view. The local avatar extends its spare arm toward the lens. The virtual phone is omitted from its own image. Flip back or leave capture to restore the earlier view and arm animation. The 0.5× lens temporarily widens the world view. Higher zoom crops the game image. Photo detail depends on the game window.
 * PNGs stay in `pocket/photos`. Library shows a recent set limited by decoded memory. Older files stay on disk. Sharing compresses a picture. **Include current XYZ** is off by default and resets after each share. Enabling it sends your current in-game coordinates as a separate text. The XYZ button in a conversation inserts coordinates in your draft.
-* Use Contacts to request another relay account. Messages supports text, replies by clicking a bubble, typing indicators, receipts, photos and voice notes. **Voice** starts recording. **Stop & send** sends the note. Leaving the conversation cancels an unfinished recording. A note sends automatically at its 20-second limit.
-* Phone and FaceTime use the same relay for groups of up to five. Mic and video start off. Click **Mic off** to unmute. **Game** shares the Minecraft view. **Webcam → Start preview** opens the first available computer camera locally. Only **Share webcam** sends that feed. Camera availability and device permissions depend on the operating system. Everyone in the call, including a player added later, receives enabled media.
+* Paired friends appear in Contacts automatically. Use Contacts to request another account on the same shared relay. Messages supports text, replies by clicking a bubble, typing indicators, receipts, photos and voice notes. **Voice** starts recording. **Stop & send** sends the note. Leaving the conversation cancels an unfinished recording. A note sends automatically at its 20-second limit.
+* Phone and FaceTime support two paired phones, or groups of up to five on one shared relay. Mic and video start off. Click **Mic off** to unmute. **Game** shares the Minecraft view. **Webcam → Start preview** opens the first available computer camera locally. Only **Share webcam** sends that feed. Camera availability and device permissions depend on the operating system. Everyone in the call, including a player added later, receives enabled media.
 * The green timer returns to the call. Leaving the call screen ends physical webcam sharing. Leaving the call screen also stops game video. Putting the phone away stops video. **Audio can stay live with the phone hidden**. End the call or mute before leaving it. Losing window focus mutes the mic. Leaving a world stops transmission and allows up to a minute for a world transfer before the client hangs up. Unmute after rejoining.
 * Speaker changes local playback volume. Proximity broadcast and nearby-player participation are outside this build. Other Pocket users on the same relay can see a generic handset in the offhand, with no live screen content.
 * **Only add trusted friends. Adding strangers could expose your IP address.** Hosts can see connecting clients’ network addresses, and guests need the host endpoint. Online/offline contacts reflect availability on the connected Pocket relay, not general Minecraft presence.

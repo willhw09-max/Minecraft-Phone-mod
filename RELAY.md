@@ -1,15 +1,19 @@
 # Pocket private relay
 
 **Only add trusted friends. Adding strangers could expose your IP address.** A private relay does not anonymize connections: the host can see client network addresses and guests need the host endpoint. Do not host for strangers.
-Each player runs the client mod and connects to the same relay. You can host inside Minecraft or run the standalone relay separately under Java 25. It works across Minecraft servers and in single-player. The phone starts offline and has no preconfigured Internet service. Local features work without a relay.
+Each player runs the mod. For two friends who both host, use [phone pairing](PAIRING.md) on a shared LAN or private VPN. For group calls, Snap or guest access, choose one shared relay as described below. You can host inside Minecraft or run the standalone relay separately under Java 25. Local apps work offline.
 
-## Pocket 1.9 compatibility
+## Paired hosts
 
-The same relay serves both Minecraft builds. Use this 1.9 relay for nearby video transfers. Older relays lack video transfer support. Both people must be contacts, accept the transfer and stay nearby. A matching visible username within 16 blocks does not prove identity. The host can see all relayed packets, including clips, shared coordinates, game frames and posts.
+Both players use **Settings → Wi-Fi & calling**. The creator shares a one-use code and approves the other device. The second phone reconnects to the address in the code. Hosts bind the guest service to one private IPv4 address on TCP 24751 and peer connections to TCP 24752, with alternate ports if occupied. Verify actual ports in Wi-Fi. No public directory or routing through other friends is provided. The standalone relay below handles shared accounts only.
 
-## Private invitations in 1.9.0
+## Shared relay compatibility
 
-On a trusted private network use Settings → Wi-Fi & calling → Host. Pick an address and start hosting. Enter a friend's exact username, review and send the generated invite privately. They use Join → Paste invite and verify the host before joining. The host must keep Minecraft open. A new hosting session invalidates prior invites. Tap Copy next to your seven-digit number to share just the number. A number only works inside that relay. Friends still need to accept contact requests.
+The same relay serves both Minecraft builds. Use this 1.10.0 relay for nearby video transfers. Older relays lack video transfer support. Both people must be contacts, accept the transfer and stay nearby. A matching visible username within 16 blocks does not prove identity. The host can see all relayed packets, including clips, shared coordinates, game frames and posts.
+
+## Private invitations in 1.10.0
+
+On a trusted private network use Settings → Wi-Fi & calling → Guest invites & hosting → Host. Pick an address and start hosting. Enter a friend's exact username, review and send the generated invite privately. They open Guest invites & hosting → Join → Paste invite and verify the host before joining. The host must keep Minecraft open. A new hosting session invalidates prior invites. Tap Copy next to your seven-digit number to share just the number. For unpaired players a number only works inside that relay. Friends still need to accept contact requests.
 
 An operator with an already reachable standalone TLS relay can issue a pinned invite for a **new** account. Stop the relay first, use its existing working directory and substitute the real hostname, port, certificate fingerprint and account. The host name must be a fully qualified DNS name up to 48 characters. Do not include an HTTP prefix.
 
@@ -21,13 +25,13 @@ The command prints a private credential. Send it only to the named person and re
 
 ## Optional saved relay on Windows
 
-Join a reachable standalone relay with a `pocket-tls1` invitation. From the connected Wi-Fi page choose **Save network** and confirm. Each player has one slot per profile. To switch networks, join with another invite and explicitly confirm replacement. Reopen **Saved network** and review the player, address and all eight groups of the certificate fingerprint before joining. Save only on a private Windows account. Use **Forget** to remove the local record, or **Disconnect** to leave the relay.
+Join a reachable standalone relay with a `pocket-tls1` invitation. From Wi-Fi → Manage guest connection choose **Save network** and confirm. Each player has one slot per profile. To switch networks, join with another invite and explicitly confirm replacement. Open **Guest invites & hosting → Saved network** and review the player, address and all eight groups of the certificate fingerprint before joining. Save only on a private Windows account. Use **Forget** to remove the local record, or **Disconnect** to leave the relay.
 
-Manual tokens and temporary in-game host invites are ineligible for saving. The stored file uses Windows data protection for the current login. If Windows cannot open it, paste a fresh invite. The phone never automatically joins a saved network on startup.
+Manual tokens and temporary in-game host invites are ineligible for saving. The stored file uses Windows data protection for the current login. If Windows cannot open it, paste a fresh invite. The phone never automatically joins a saved guest invitation on startup. Start with Minecraft applies to paired hosting only.
 
 ## In-game hosting on a private network
 
-Both players need access to the same LAN or an already configured private VPN. The Host screen lists local private IPv4 addresses. It can also list addresses from 100.64.0.0 through 100.127.255.255 on adapters identified by name as Tailscale, ZeroTier or WireGuard. Choose the correct adapter and only use it with a group you trust. These shared-range invites require Pocket 1.9.0 on both clients. Actual reachability depends on your network. Pocket does not configure a VPN, change a firewall or open router ports.
+Both players need access to the same LAN or an already configured private VPN. The Host screen lists local private IPv4 addresses. It can also list addresses from 100.64.0.0 through 100.127.255.255 on adapters identified by name as Tailscale, ZeroTier or WireGuard. Choose the correct adapter and only use it with a group you trust. These shared-range invites require Pocket 1.10.0 on both clients. Actual reachability depends on your network. Pocket does not configure a VPN, change a firewall or open router ports.
 
 The host can use **Host fingerprint** to compare the full certificate fingerprint with a guest. Compare it through a trusted separate channel before joining. Stopping an in-game relay now asks for confirmation, then drops all guest sessions. New host sessions need new invitations.
 

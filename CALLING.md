@@ -1,14 +1,14 @@
 # Calling across Minecraft servers
 
-## Pocket 1.9.0 beta
+## Pocket 1.10.0 beta
 
 Game video is available on both Minecraft builds. Physical webcam controls are available only on 26.3. Video resolution and sending rate can drop when encoding or the network falls behind. On a brief relay interruption, a caller may tap a callback banner after reconnecting. The recipient must answer again. A lost connection stops the mic and camera.
 
-Pocket starts offline. A player can host a private TLS relay in-game on a reachable LAN or supported private VPN, or the group can use a separately operated Java relay. Players can be in different worlds or Minecraft servers. Everyone needs the same reachable relay. See [Setup and privacy](RELAY.md).
+Pocket starts offline unless you enable **Start with Minecraft**. Players in different worlds or Minecraft servers can [pair their own hosts](PAIRING.md) for one-to-one calls over a reachable private network. Each host connects only to approved friends. Guests cannot use that connection to reach the other host. For a group, join one shared in-game or standalone relay. See [setup and privacy](RELAY.md).
 
 Each relay assigns a persistent seven-digit number to each exact username. Calls require confirmed contacts. An invite authenticates a relay account. It provides no proof of Microsoft account ownership. Changing the host or the relay data folder can change your number and contact list. The relay operator can read messages and call media.
 
-Matching 1.9.0 relays support up to five people including you. Invitations reserve a seat. The current TCP transport uses JPEG up to 432 pixels on the long edge and 16 kHz mono PCM in 20 ms packets. Video targets 30 fps. The client prioritizes voice and controls, keeps the newest waiting frame per stream and budgets 2.7 MB/s for outbound video and attachments. Two local test clients exchanged synthetic video at approximately 29 frames per second. Performance over the internet and on physical cameras will vary.
+Shared 1.10.0 relays support up to five people including you. Invitations reserve a seat. The current TCP transport uses JPEG up to 432 pixels on the long edge and 16 kHz mono PCM in 20 ms packets. Video targets 30 fps. The client prioritizes voice and controls, keeps the newest waiting frame per stream and budgets 2.7 MB/s for outbound video and attachments. Two local test clients exchanged synthetic video at approximately 29 frames per second. Performance over the internet and on physical cameras will vary.
 
 ## Keeping a network
 

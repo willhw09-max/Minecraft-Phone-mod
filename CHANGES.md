@@ -1,4 +1,13 @@
-# Pocket 1.9.0 beta
+# Pocket 1.10.0 beta
+
+- Open **Settings → Wi-Fi & calling** to [pair phones](PAIRING.md). Use **Create code** or **Paste code** to start hosting and add a friend. No standalone server is needed on a reachable private network.
+- Save up to 64 friends. Text, share photos and voice notes, send a game invite or make a one-to-one call between two hosts. Both players need to be online.
+- Use **Paired phones** to reconnect or forget a device. **Start with Minecraft** is optional and can be turned off in Wi-Fi.
+- Use **Guest invites & hosting** for the original shared relay. This still supports group calls and Snap.
+
+## Earlier changes in 1.9.1
+
+The Ollama and help buttons now show a **Copy link** option. Pocket tries the system browser, with Java as a fallback. If no tab appears, use **Try again** or copy the link. Google verification keeps its own separate session. Copying a search URL leaves cookies and sign-in data on the original device.
 
 Pocket now runs on Minecraft Java 26.3 and 1.21.11. Friends on different versions can use the same Pocket 1.9 relay. Keep one Pocket JAR in the mods folder, matching the Minecraft version. Keep the relay outside that folder.
 

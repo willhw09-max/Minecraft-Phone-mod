@@ -1,10 +1,14 @@
-# Pocket Assistant (1.9.0)
+# Pocket Assistant (1.10.0)
 
 Open **App Store > Assistant > GET > OPEN**.
 
+## Browser links
+
+In Models → Setup, choose Download Ollama or Copy link. On Windows, the official download is [ollama.com/download/windows](https://ollama.com/download/windows). If the default browser does not appear, paste the copied link into a browser. Sending a link to the browser cannot confirm that the site loaded.
+
 ## Conversation and models
 
-The app works immediately as a deterministic Minecraft offline guide, clearly labeled as such. For a real conversational AI, install a trusted local Ollama runtime separately and start it. The full 1.9.0 JAR includes both verified Qwen2.5 GGUF models. Models > Built-in AI > choose and confirm registers either included model with the running local server. No separate model download needed. The slim development build has no bundled weights. Pocket sends requests directly to its loopback HTTP API on 127.0.0.1, default port 11434. No MCP server, account, or API key is required for this local connection.
+The app works immediately as a deterministic Minecraft offline guide, clearly labeled as such. For a real conversational AI, install a trusted local Ollama runtime separately and start it. The full 1.10.0 JAR includes both verified Qwen2.5 GGUF models. Models > Built-in AI > choose and confirm registers either included model with the running local server. No separate model download needed. The slim development build has no bundled weights. Pocket sends requests directly to its loopback HTTP API on 127.0.0.1, default port 11434. No MCP server, account, or API key is required for this local connection.
 
 Use **Models > Detect** to see installed local models, their advertised parameter counts, quantization and model file sizes. Tap a model to select it. **Auto** uses the reported model footprint and currently free physical system RAM to select a conservative fit; it does not detect VRAM or automatically install a model. Choose Fast, Balanced, or Quality to vary the context and answer limit. Auto will fall back to the offline guide if no suitable local model is available. Start with the smaller model when memory is tight.
 
