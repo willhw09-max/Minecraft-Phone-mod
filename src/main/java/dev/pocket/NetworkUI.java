@@ -12,13 +12,75 @@ import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import static dev.pocket.Display.*;
 
-/** Private LAN setup. Only explicit button actions enumerate interfaces, access the clipboard or connect. */
+/** Private LAN setup. Only explicit user actions or a saved startup preference can start hosting. */
 final class NetworkUI implements AutoCloseable {
     private enum Job { NONE, ADDRESSES, START, INVITE, STOP, SAVE, LOAD, FORGET }
     private final ExecutorService worker=Executors.newSingleThreadExecutor(
             Thread.ofVirtual().name("Pocket LAN setup").factory());
     private final ArrayDeque<Consumer<Phone>> replies=new ArrayDeque<>();
-    private PrivateHost server; // Owned exclusively by the serial worker.
+    private volatile PrivateHost server; // Started and closed by the serial worker.
+    final PairSetup pairs=new PairSetup();
+    boolean legacy;
+    private boolean autoChecked;
+    private PeerHub.Ask announced;
+    PeerHub hub(){PrivateHost s=server;return hosting&&s!=null?s.pairs():null;}
+    boolean hosting(){return hosting;}
+    String address(){return hosting?endpoint.split(":")[0]:"";}
+    boolean available(){return !closed&&busy==Job.NONE;}
+    String issue(){return message;}
+    void showLegacy(){if(available()){legacy=true;message="";pairs.leave();}}
+    void exit(){leave();pairs.leave();legacy=false;}
+    void scanPairs(Phone p){
+        if(!available()||!inView(p))return;
+        message="";
+        if(hosting){pairs.addresses(List.of(address()));return;}
+        busy=Job.ADDRESSES;long ticket=++generation;
+        operation=worker.submit(()->{
+            List<String> choices;
+            try{choices=List.copyOf(PrivateHost.addresses());}
+            catch(RuntimeException ex){choices=List.of();}
+            var result=choices;
+            post(ticket,phone->{if(inView(phone)&&!legacy)pairs.addresses(result);});
+        });
+    }
+    void startPairs(Phone p,String address,boolean remember,boolean startup){
+        if(!available()||!startup&&!inView(p)||!hosting&&connected(p)||hub()!=null)return;
+        String name=p.net.me;
+        if(!Wire.name(name)){message="Check your Minecraft name";pairs.failed();return;}
+        Path directory=p.album.dir.resolve("private-host");
+        message="";busy=Job.START;long ticket=++generation;
+        boolean existing=hosting;
+        operation=worker.submit(()->{
+            try{
+                if(ticket!=generation)return;
+                if(!existing)server=PrivateHost.start(directory,name,address);
+                if(ticket!=generation){stopServer();return;}
+                var owner=PrivateHost.parse(server.ownerInvite(),name);
+                server.enablePairs();
+                if(ticket!=generation){stopServer();return;}
+                post(ticket,phone->{
+                    if(!existing){clearReview();hosting=true;connect(phone,owner);}
+                    phone.album.set(PairSetup.last(phone),address);
+                    if(!startup)phone.album.set(PairSetup.key(phone),remember?address:"");
+                    pairs.started();
+                });
+            }catch(Exception ex){
+                if(!existing)stopServer();
+                post(ticket,phone->{
+                    pairs.failed();message=startup?"Saved network unavailable. Set up again.":"Could not start. Check network or name.";
+                });
+            }
+        });
+    }
+    void forgetPair(Phone p,RelayPairs.Friend f){
+        PeerHub hub=hub();
+        if(hub==null||!inView(p)||!available())return;
+        busy=Job.FORGET;long ticket=++generation;
+        operation=worker.submit(()->{
+            try{hub.remove(f);post(ticket,phone->message="Removed "+f.name());}
+            catch(Exception ex){post(ticket,phone->message="Could not remove phone");}
+        });
+    }
     private Future<?> operation;
     private volatile long generation;
     private boolean closed,hostTab,hosting;
@@ -58,13 +120,19 @@ final class NetworkUI implements AutoCloseable {
         clearReview();copyConsent=0;
     }
     boolean back(){
+        if(!legacy)return pairs.back();
         if(busy==Job.LOAD||prompt!=Job.NONE||review!=null||!guest.isEmpty()||showPin||confirmStop){
             leave();return true;
         }
-        return false;
+        legacy=false;return true;
     }
     void tick(Phone p){
         if(closed)return;
+        if(!autoChecked){
+            autoChecked=true;
+            String savedAddress=p.album.get(PairSetup.key(p),"");
+            if(!savedAddress.isEmpty()&&!connected(p)&&!hosting&&available())startPairs(p,savedAddress,true,true);
+        }
         if(entered!=null&&(joinedEpoch!=p.net.accountEpoch||!connected(p))){entered=null;currentSaved=false;}
         if(!inView(p)){
             leave();
@@ -79,6 +147,13 @@ final class NetworkUI implements AutoCloseable {
             busy=Job.NONE;
             reply.accept(p);
         }
+        PeerHub hub=hub();
+        PeerHub.Ask invite=hub==null?null:hub.request();
+        if(invite!=announced){
+            announced=invite;
+            if(invite!=null&&(!inView(p)||legacy)&&!p.quiet())p.notify("","New pairing request. Review in Wi-Fi.","Wi-Fi");
+        }
+        pairs.tick(p,this,inView(p)&&!legacy);
     }
     private void checkDisk(Phone p){
         if(closed||checked||!SavedRelay.supported())return;
@@ -253,6 +328,8 @@ final class NetworkUI implements AutoCloseable {
         });
     }
     void disconnect(Phone p){
+        if(!p.album.get(PairSetup.key(p),"").isEmpty())p.album.set(PairSetup.key(p),"");
+        pairs.leave();announced=null;
         boolean stopping=hosting||busy==Job.START||busy==Job.STOP;
         invalidate();
         clearReview();
@@ -274,7 +351,7 @@ final class NetworkUI implements AutoCloseable {
     }
     @Override public void close(){
         if(closed)return;
-        closed=true;entered=null;
+        closed=true;entered=null;pairs.leave();
         invalidate();clearReview();copyConsent=0;
         worker.execute(this::stopServer);
         worker.shutdown();
@@ -284,6 +361,7 @@ final class NetworkUI implements AutoCloseable {
         checkDisk(p);
         p.title("Wi-Fi");
         account(p);
+        if(!legacy){pairs.draw(p,this);return;}
         p.row(164,"Windows Wi-Fi","Open settings",()->p.openWifi.run());
         if(busy==Job.STOP||busy==Job.START)starting(p);
         else if(busy==Job.LOAD||busy==Job.SAVE||busy==Job.FORGET){
@@ -317,7 +395,7 @@ final class NetworkUI implements AutoCloseable {
             p.right("Copy",328,130,-13,p.accent);
             p.hit(243,115,100,36,()->{if(digits.equals(p.net.number))p.copyNumber();});
         }
-        String state=p.net.online?"Connected":hosting?"Hosting":connected(p)?"Relay":"Offline";
+        String state=p.net.online?(hub()!=null?"Paired mode":"Connected"):hosting?"Hosting":connected(p)?"Relay":"Offline";
         int color=p.net.online?0x138d55:p.sub;
         int width=p.width(state,-12)+18;
         p.tint(331-width,95,width,24,12,color,29);
@@ -408,7 +486,7 @@ final class NetworkUI implements AutoCloseable {
                 connect(p,review);
         });
     }
-    private static void fingerprint(Phone p,String pin,int y){
+    static void fingerprint(Phone p,String pin,int y){
         String digits=pin.toUpperCase(java.util.Locale.ROOT);
         for(int i=0;i<8;i++)p.mid(digits.substring(i*8,i*8+8),67+(i%4)*75,y+(i/4)*18,-11,p.ink);
     }

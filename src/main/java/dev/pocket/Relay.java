@@ -14,6 +14,7 @@ import javax.net.ssl.*;
 public final class Relay implements AutoCloseable {
     private final Path folder;
     private final ServerSocket server;
+    RelayPairs paired;
     private final Properties users=new Properties();
     private final Properties numbers=new Properties();
     private final Map<String,String> byNumber=new HashMap<>();
@@ -44,7 +45,7 @@ public final class Relay implements AutoCloseable {
             return ++numberRequests<=12;
         }
     }
-    private static final class Session {
+    static final class Session {
         final String name;
         final Link io;
         String holding="0,0";
@@ -116,6 +117,7 @@ public final class Relay implements AutoCloseable {
     synchronized String invite(String name)throws IOException{
         if(closed)throw new IOException("Relay is closed");
         checkName(users,name);
+        if(paired!=null&&paired.reserved(name))throw new IOException("Paired device name");
         if(clients.containsKey(name))throw new IOException("Account is connected");
         assignNumbers(List.of(name));
         String token=makeToken(),hash=Wire.key(token);
@@ -136,7 +138,7 @@ public final class Relay implements AutoCloseable {
             checkName(updated,name);
             if(updated.size()>=9_000_000)throw new IOException("Number directory is full");
             String digits;
-            do {digits=Integer.toString(1_000_000+random.nextInt(9_000_000));} while(updated.containsValue(digits));
+            do {digits=Integer.toString(1_000_000+random.nextInt(9_000_000));} while(updated.containsValue(digits)||paired!=null&&paired.hasNumber(digits));
             updated.setProperty(name,digits);
         }
         if(updated==null)return;
@@ -208,6 +210,12 @@ public final class Relay implements AutoCloseable {
         clock.scheduleAtFixedRate(this::maintain,1,1,TimeUnit.SECONDS);
     }
     int port(){return server.getLocalPort();}
+    boolean availableForPair(String name,String number){
+        return !closed&&Wire.name(name)&&number.matches("[1-9][0-9]{6}")&&!numbers.containsValue(number)
+            &&numbers.stringPropertyNames().stream().noneMatch(n->n.equalsIgnoreCase(name));
+    }
+    String deviceNumber(String name){return numbers.getProperty(name);}
+    Session device(String name){return clients.get(name);}
     synchronized int pendingSnaps(){return snaps.size();}
     public void run(){
         while(!closed){
@@ -241,6 +249,7 @@ public final class Relay implements AutoCloseable {
                 out.writeUTF("OK");out.flush();
                 session=new Session(n,new Link(socket));
                 clients.put(n,session); snapshot(session);
+                if(paired!=null&&paired.owner.equals(n))paired.snapshot();
                 for(Session other:clients.values()) if(session!=other){
                     announce(session,other); announce(other,session);
                 }
@@ -263,6 +272,7 @@ public final class Relay implements AutoCloseable {
     }
     private synchronized void drop(Session s){
         if(clients.get(s.name)!=s)return;
+        if(paired!=null&&paired.owner.equals(s.name))paired.offline();
         leave(s,"Disconnected");
         clients.remove(s.name);
         removeSnaps(s.name,null);
@@ -314,6 +324,7 @@ public final class Relay implements AutoCloseable {
         Person u=people.get(a);
         Session t=clients.get(b);
         Room r=s.room;
+        if(paired!=null&&paired.route(s,p))return;
         switch(op) {
             case "PING" -> {s.io.send("PONG","","");return;}
             case "FEATURES" -> {if(b.isEmpty()&&p.bytes().length==0&&d.equals("snap1"))s.snapCapable=true;return;}
@@ -435,7 +446,7 @@ public final class Relay implements AutoCloseable {
             }
             case "CALL","INVITE" -> {
                 if(t==null){error(s,"Player offline");return;}
-                if(t.room!=null){error(s,"Player busy");return;}
+                if(t.room!=null||paired!=null&&paired.owner.equals(b)&&paired.inCall()){error(s,"Player busy");return;}
                 if(op.equals("CALL")){
                     if(r!=null){error(s,"Already in a call");return;}
                     r=new Room(s,d.equals("1"));rooms.put(r.id,r);
@@ -521,6 +532,7 @@ public final class Relay implements AutoCloseable {
         if(closed)return;
         long now=System.currentTimeMillis();
         expireSnaps(System.nanoTime());
+        if(paired!=null)paired.tick();
         for(Room r:List.copyOf(rooms.values()))for(String n:List.copyOf(r.invites.keySet())){
             Session s=clients.get(n);
             if(s!=null&&s.room==r&&r.invites.get(n)<=now)leave(s,"Missed");

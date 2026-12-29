@@ -374,8 +374,9 @@ final class AssistantUI {
     void setupPage(Phone p){
         p.title("Local AI setup");
         p.mid("Run your own AI outside Minecraft.",180,100,-16,p.ink);
-        p.mid("Included models require no extra weight downloads.",180,125,13,p.sub);
-        p.button("Get local Ollama runner",16,144,328,42,TEAL,()->p.openWeb.accept(URI.create("https://ollama.com/download")));
+        p.mid(BrowserLinks.OLLAMA.toASCIIString(),180,125,13,p.sub);
+        p.button("Download Ollama",16,144,211,42,TEAL,()->p.openWeb.accept(BrowserLinks.OLLAMA));
+        p.button("Copy link",235,144,109,42,0x526782,()->p.links.copy(p,BrowserLinks.OLLAMA));
         p.text("EXAMPLE MODELS (COPY INSTALL COMMAND)",17,211,-12,p.sub);
         p.row(225,"Qwen 0.5B · fastest","~398 MB",()->{p.copy.accept("ollama pull qwen2.5:0.5b");p.info("Copied install command; run it outside Minecraft");});
         p.row(277,"Qwen 1.5B · small","~986 MB",()->{p.copy.accept("ollama pull qwen2.5:1.5b");p.info("Copied install command; run it outside Minecraft");});
@@ -383,7 +384,8 @@ final class AssistantUI {
         p.mid("These are download sizes, not full RAM use.",180,399,13,p.sub);
         p.mid("Start small when Minecraft is already running.",180,422,13,p.sub);
         p.mid("Restart the runner after disabling cloud features.",180,453,13,p.sub);
-        p.button("Official setup and privacy guide",16,473,328,40,0x677789,()->p.openWeb.accept(URI.create("https://docs.ollama.com/faq")));
+        p.button("Setup & privacy guide",16,473,211,40,0x677789,()->p.openWeb.accept(BrowserLinks.HELP));
+        p.button("Copy link",235,473,109,40,0x526782,()->p.links.copy(p,BrowserLinks.HELP));
         p.mid("Then tap Models > Detect in Pocket.",180,547,15,p.ink);
         p.mid("Auto chooses only among your installed models.",180,570,13,p.sub);
     }

@@ -30,6 +30,7 @@ final class PhoneShell {
         p.stack.clear();p.go("Passcode");p.input="";
     }
     void hide(Phone p){
+        p.links.dismiss();
         cancelDrag();gesture=-1;
         if(configured(p)&&!p.page.equals("Lock"))p.lock();
         else if(p.page.equals("Passcode")){pin=confirm="";p.lock();}

@@ -25,7 +25,7 @@ final class SavedRelay {
         try{return supported()&&Files.isRegularFile(file(base,player),LinkOption.NOFOLLOW_LINKS);}
         catch(IOException|SecurityException e){return false;}
     }
-    private static byte[] protect(byte[] bytes,boolean seal)throws IOException{
+    static byte[] protect(byte[] bytes,boolean seal)throws IOException{
         if(!supported())throw new IOException("Windows sign-in required");
         try{
             int flags=WinCrypt.CRYPTPROTECT_UI_FORBIDDEN;

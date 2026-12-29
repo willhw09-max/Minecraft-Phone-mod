@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "pocket",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "name": "Pocket",
   "description": "An independent, client-side phone for Minecraft with a private relay, camera and arcade.",
   "environment": "client",

@@ -909,9 +909,12 @@ final class GoogleView implements AutoCloseable {
         if(!confirmRemember||busy)return;
         confirmRemember=false;p.album.set(REMEMBER,true);openDedicated(p);
     }
-    private void openDedicated(Phone p){
+    private URI searchLink(Phone p){
         String q=p.get("google.query").strip();
-        URI url=dedicatedGoogleUrl(last)?last:q.isEmpty()?URI.create("https://www.google.com/"):searchUrl(q);
+        return dedicatedGoogleUrl(last)?last:q.isEmpty()?URI.create("https://www.google.com/"):searchUrl(q);
+    }
+    private void openDedicated(Phone p){
+        URI url=searchLink(p);
         resumeAfterVerification=null;
         Browser old=retire();Path album=p.album.dir;busy=true;
         long visit=visitRevision;
@@ -959,6 +962,7 @@ final class GoogleView implements AutoCloseable {
             p.button("Remember & open browser",43,374,274,46,Display.BLUE,()->rememberAndOpen(p));
             p.button("Cancel",110,438,140,38,0x677789,()->confirmRemember=false);
             p.mid("You can clear this session at any time.",180,503,13,p.sub);
+            p.button("Copy search link",74,525,212,38,0x526782,()->p.links.copy(p,searchLink(p)));
         }else if(showingChallenge()&&!busy){
             p.rect(0,138,360,450,0,p.tile);
             p.icon("Google",180,224,76);
@@ -984,6 +988,7 @@ final class GoogleView implements AutoCloseable {
             if(!busy&&view!=null&&view.failed()&&last!=null)
                 p.button("Retry search",62,466,236,40,Display.BLUE,()->navigate(p,last));
             if(!busy&&view==null)p.button("Open full-size browser",62,466,236,40,0x677789,()->external(p));
+            if(!busy)p.button("Copy search link",62,518,236,39,0x526782,()->p.links.copy(p,searchLink(p)));
         }
         p.button(remember(p)?"Remember: On":"Remember: Off",4,592,112,29,remember(p)?0x287e5b:0x677789,()->toggle(p));
         String fallback=busy?"Session busy":view!=null&&view.status().contains("human verification")?"Verify in browser":"Open in browser";

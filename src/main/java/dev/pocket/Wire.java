@@ -29,9 +29,13 @@ final class Wire {
         return HexFormat.of().formatHex(hash(cert.getEncoded()));
     }
     static Socket dial(String host, int port, String pin) throws IOException, GeneralSecurityException {
+        return dial(host,port,pin,null,null);
+    }
+    static Socket dial(String host,int port,String pin,KeyManager[] keys,InetAddress local) throws IOException, GeneralSecurityException {
         InetAddress address = InetAddress.getByName(host);
         Socket raw = new Socket();
         try {
+            if(local!=null)raw.bind(new InetSocketAddress(local,0));
             raw.connect(new InetSocketAddress(address, port), 7000);
             raw.setSoTimeout(12000);
             raw.setTcpNoDelay(true);
@@ -43,7 +47,7 @@ final class Wire {
                 String expected = pin.replace(":", "").toLowerCase(Locale.ROOT);
                 if (!expected.matches("[a-f0-9]{64}")) throw new IOException("Expected a SHA-256 certificate fingerprint");
                 SSLContext ssl = SSLContext.getInstance("TLS");
-                ssl.init(null, new TrustManager[]{new X509TrustManager(){
+                ssl.init(keys, new TrustManager[]{new X509TrustManager(){
                     public X509Certificate[] getAcceptedIssuers() {return new X509Certificate[0];}
                     public void checkClientTrusted(X509Certificate[] c, String a) throws CertificateException {throw new CertificateException();}
                     public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {

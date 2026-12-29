@@ -152,7 +152,8 @@ public final class Comms implements AutoCloseable {
             wait=Math.min(wait*2,30);
         }
     }
-    private void clearPresence(){connectionEpoch++;dropSupported=false;legacyDrafts.clear();ackSupported=false;snapSupported=false;clearSnaps();present.clear();cases.clear();holding.clear();typingUntil.clear();number="";numbers.clear();}
+    private boolean pairSync;
+    private void clearPresence(){pairSync=false;connectionEpoch++;dropSupported=false;legacyDrafts.clear();ackSupported=false;snapSupported=false;clearSnaps();present.clear();cases.clear();holding.clear();typingUntil.clear();number="";numbers.clear();}
     private void reset(){
         clearPresence();contacts.clear();requests.clear();blocked.clear();recent.clear();
         chats.clear();retained.clear();retainedBytes=0;typedAt.clear();readAt.clear();
@@ -289,8 +290,10 @@ public final class Comms implements AutoCloseable {
                     if(!Wire.name(a)||a.equals(me)||blocked.contains(a))return;
                     requests.remove(a);contacts.add(a);
                     if(d.matches("[0-9]{7}"))numbers.put(a,d);
-                    if(online)event("status",a,"Contact added");
+                    if(online&&!pairSync)event("status",a,"Contact added");
                 }
+                case "PAIR_SYNC" -> pairSync=d.equals("1");
+                case "FORGET_PAIR" -> {chats.remove(a);typedAt.remove(a);readAt.remove(a);recent.removeIf(c->c.peer().equals(a));}
                 case "REMOVE" -> {forgetSnaps(a);numbers.remove(a);contacts.remove(a);requests.remove(a);typingUntil.remove(a);}
                 case "BLOCK" -> {if(d.equals("1")){forgetSnaps(a);numbers.remove(a);blocked.add(a);}else blocked.remove(a);}
                 case "SNAP_OFFER" -> {
@@ -325,16 +328,16 @@ public final class Comms implements AutoCloseable {
                     if(copy.size()>280)copy.removeFirst();
                     chats.put(peer,List.copyOf(copy));
                     remember(msg);
-                    if(online&&!ackSupported&&from.equals(me)&&op.equals("TEXT")){
+                    if(online&&!pairSync&&!ackSupported&&from.equals(me)&&op.equals("TEXT")){
                         var draft=legacyDrafts.get(peer);
                         if(draft!=null&&draft.text().equals(d)){
                             event("ack",peer,draft.nonce());legacyDrafts.remove(peer);
                         }
                     }
-                    if(from.equals(me)&&img!=null&&online)event("status",peer,"Photo sent");
+                    if(from.equals(me)&&img!=null&&online&&!pairSync)event("status",peer,"Photo sent");
                     if(!from.equals(me)){
                         typingUntil.remove(from);
-                        if(online)event("message",from,img!=null?"Photo":voice!=null?"Voice message":d);
+                        if(online&&!pairSync)event("message",from,img!=null?"Photo":voice!=null?"Voice message":d);
                     }
                 }
                 case "READ","SEEN" -> {

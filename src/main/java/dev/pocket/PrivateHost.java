@@ -27,6 +27,8 @@ import javax.net.ssl.SSLContext;
 /** Explicitly started LAN relay. The caller owns this session and closes it on stop or disconnect. */
 final class PrivateHost implements AutoCloseable {
     private final Relay relay;
+    private final Path folder;
+    private volatile PeerHub pairs;
     private final FileChannel lease;
     private final String owner,host,pin;
     private String localInvite;
@@ -37,7 +39,7 @@ final class PrivateHost implements AutoCloseable {
     private record Identity(SSLContext context,String pin){}
 
     // Reject shorthand and leading zeros. Parsing an invitation must never resolve a hostname.
-    private static Inet4Address numeric(String value,boolean vpn) throws IOException{
+    static Inet4Address numeric(String value,boolean vpn) throws IOException{
         if(value==null||value.length()>15||!value.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))
             throw new IOException("Expected a private IPv4 address");
         String[] parts=value.split("\\.");
@@ -54,8 +56,7 @@ final class PrivateHost implements AutoCloseable {
     }
 
     // Shared address space alone is not evidence of a VPN. Host selection
-    // also requires a matching local adapter. Never pick a shared address by default
-    // when a standard private address is available.
+    // also requires a matching local adapter and user confirmation.
     private static boolean shared(Inet4Address ip){
         byte[] b=ip.getAddress();
         return b[0]==100&&(b[1]&0xc0)==0x40;
@@ -128,7 +129,7 @@ final class PrivateHost implements AutoCloseable {
                 if(preferred==0)throw busy;
                 relay=new Relay(folder,address,0,identity.context());
             }
-            PrivateHost result=new PrivateHost(relay,lease,address.getHostAddress(),identity.pin(),name,ownerToken);
+            PrivateHost result=new PrivateHost(folder,relay,lease,address.getHostAddress(),identity.pin(),name,ownerToken);
             Thread.ofVirtual().name("Pocket private relay").start(relay::run);
             owned=true;
             return result;
@@ -139,8 +140,8 @@ final class PrivateHost implements AutoCloseable {
         }
     }
 
-    private PrivateHost(Relay relay,FileChannel lease,String host,String pin,String owner,String token){
-        this.relay=relay;this.lease=lease;this.host=host;this.pin=pin;this.owner=owner;
+    private PrivateHost(Path folder,Relay relay,FileChannel lease,String host,String pin,String owner,String token){
+        this.folder=folder;this.relay=relay;this.lease=lease;this.host=host;this.pin=pin;this.owner=owner;
         localInvite=encode(owner,token);
     }
     private String encode(String name,String token){
@@ -154,27 +155,44 @@ final class PrivateHost implements AutoCloseable {
             throw new IOException("Enter a guest's exact player name");
         return encode(exactUsername,relay.invite(exactUsername));
     }
+    synchronized PeerHub enablePairs()throws Exception{
+        if(localInvite.isEmpty())throw new IOException("Host stopped");
+        if(pairs==null)pairs=new PeerHub(folder,owner,InetAddress.getByName(host),relay);
+        return pairs;
+    }
+    PeerHub pairs(){return pairs;}
     @Override public synchronized void close(){
         if(localInvite.isEmpty())return;
         localInvite="";
+        if(pairs!=null){pairs.close();pairs=null;}
         try{relay.close();}finally{try{lease.close();}catch(IOException ignored){}}
     }
 
     private static Identity identity(Path folder,String ip) throws Exception{
+        byte[] random=new byte[32];new SecureRandom().nextBytes(random);
+        char[] pass=Base64.getUrlEncoder().withoutPadding().encodeToString(random).toCharArray();
+        try{
+            byte[] store=keyStore(folder,ip,pass,false);
+            KeyStore keys=KeyStore.getInstance("PKCS12");
+            try(var file=new java.io.ByteArrayInputStream(store)){keys.load(file,pass);}
+            KeyManagerFactory managers=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            managers.init(keys,pass);
+            SSLContext context=SSLContext.getInstance("TLS");
+            context.init(managers.getKeyManagers(),null,null);
+            return new Identity(context,Wire.fingerprint(keys.getCertificate("pocket")));
+        }finally{Arrays.fill(pass,'\0');Arrays.fill(random,(byte)0);}
+    }
+    static byte[] keyStore(Path folder,String ip,char[] pass,boolean device)throws Exception{
         Path javaBin=Path.of(System.getProperty("java.home"),"bin");
         Path tool=javaBin.resolve(java.io.File.separatorChar=='\\'?"keytool.exe":"keytool");
         if(!Files.isRegularFile(tool)||!Files.isExecutable(tool))throw new IOException("Java keytool unavailable");
-        byte[] random=new byte[32];
-        new SecureRandom().nextBytes(random);
-        char[] pass=Base64.getUrlEncoder().withoutPadding().encodeToString(random).toCharArray();
-        Arrays.fill(random,(byte)0);
         Path temp=Files.createTempDirectory(folder,"session-");
         Path store=temp.resolve("identity.p12");
         try{
             ProcessBuilder task=new ProcessBuilder(tool.toString(),"-genkeypair","-alias","pocket",
                     "-keyalg","EC","-groupname","secp256r1","-sigalg","SHA256withECDSA",
-                    "-dname","CN=Pocket","-ext","SAN=ip:"+ip,"-ext","EKU=serverAuth",
-                    "-validity","30","-storetype","PKCS12","-keystore",store.toAbsolutePath().toString(),
+                    "-dname","CN=Pocket","-ext","SAN=ip:"+ip,"-ext",device?"EKU=serverAuth,clientAuth":"EKU=serverAuth",
+                    "-validity",device?"3650":"30","-storetype","PKCS12","-keystore",store.toAbsolutePath().toString(),
                     "-storepass:env","POCKET_KEY_PASS","-noprompt");
             task.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
             var env=task.environment();
@@ -193,15 +211,8 @@ final class PrivateHost implements AutoCloseable {
                     catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
                 }
             }
-            KeyStore keys=KeyStore.getInstance("PKCS12");
-            try(InputStream file=Files.newInputStream(store)){keys.load(file,pass);}
-            KeyManagerFactory managers=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-            managers.init(keys,pass);
-            SSLContext context=SSLContext.getInstance("TLS");
-            context.init(managers.getKeyManagers(),null,null);
-            return new Identity(context,Wire.fingerprint(keys.getCertificate("pocket")));
+            return Files.readAllBytes(store);
         }finally{
-            Arrays.fill(pass,'\0');
             try{Files.deleteIfExists(store);}finally{Files.deleteIfExists(temp);}
         }
     }

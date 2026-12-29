@@ -6,7 +6,7 @@ from deps import root, d, tool, remap
 port=root/'port121'
 build=root/'build'
 build.mkdir(exist_ok=True)
-output=build/'Pocket-1.9.0-mc1.21.11.jar'
+output=build/'Pocket-1.10.0-mc1.21.11.jar'
 def cp(*entries):return os.pathsep.join(map(str,entries))
 def javac(dest,libs,sources):
     sources=list(map(Path,sources))
@@ -33,7 +33,7 @@ def assemble(tmp):
         path=classes/name
         data=json.loads(path.read_text('utf8'))
         if name=='fabric.mod.json':
-            data.update(version='1.9.0',depends={'minecraft':'1.21.11','fabricloader':'>=0.20.1','fabric-api':'>=0.141.7','java':'>=21'})
+            data.update(version='1.10.0',depends={'minecraft':'1.21.11','fabricloader':'>=0.20.1','fabric-api':'>=0.141.7','java':'>=21'})
         else:data['compatibilityLevel']='JAVA_21'
         path.write_text(json.dumps(data,indent=2)+'\n','utf8')
     with zipfile.ZipFile(tmp/'named.jar','w',zipfile.ZIP_DEFLATED) as z:

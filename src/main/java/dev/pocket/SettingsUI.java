@@ -26,7 +26,7 @@ final class SettingsUI {
     private List<Group> groups(Phone p){
         return List.of(
             new Group("CONNECTIVITY",List.of(
-                route("wifi","Wi-Fi & calling",p.net.online?"Connected":"Set up","internet network phone face time relay",0x007aff,()->p.open("Wi-Fi"))
+                route("wifi","Wi-Fi & calling",p.net.online?"Connected":"Set up","internet network phone face time relay pair friends code",0x007aff,()->p.open("Wi-Fi"))
             )),
             new Group("DISPLAY & APPEARANCE",List.of(
                 route("wall","Wallpaper & case",p.album.get("wall",Display.WALLS[0]),"background color customize",0x36a6bb,()->p.open("Wallpaper")),

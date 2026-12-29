@@ -95,10 +95,6 @@ public final class PocketClient implements ClientModInitializer {
             try{java.awt.Desktop.getDesktop().open(phone.album.dir.resolve("videos").toFile());}
             catch(Exception e){phone.info("Videos are in the pocket/videos folder");}
         };
-        phone.openWeb=uri->{
-            try{java.awt.Desktop.getDesktop().browse(uri);}
-            catch(Exception e){phone.info("Unable to open the browser");}
-        };
         phone.playVideo=file->{
             // A deliberate click opens only a local recording from this camera's own folder.
             try{
