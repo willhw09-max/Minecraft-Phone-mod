@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "dev.pocket.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "GuiMixin",
+    "CameraMixin",
+    "HudMixin",
+    "AvatarMixin",
+    "SelfieCameraMixin",
+    "SelfieArmMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

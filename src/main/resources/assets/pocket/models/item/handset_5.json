@@ -1,0 +1,6 @@
+{
+  "parent": "pocket:item/handset",
+  "textures": {
+    "skin": "pocket:item/handset_5"
+  }
+}

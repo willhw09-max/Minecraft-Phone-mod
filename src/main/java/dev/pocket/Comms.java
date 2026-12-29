@@ -1,0 +1,614 @@
+package dev.pocket;
+
+import dev.pocket.Wire.Link;
+import dev.pocket.Wire.P;
+import javax.imageio.*;
+import javax.imageio.stream.*;
+import javax.sound.sampled.*;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.locks.LockSupport;
+
+/** Client-lifetime phone session. All public operations return without waiting on the network. */
+public final class Comms implements AutoCloseable {
+    public static final int DEFAULT_PORT=24751;
+    public record Msg(String from,String to,String text,BufferedImage photo,long time,boolean read,String id,byte[] voice){}
+    public record Call(String peer,boolean video,String state,long time){}
+    public record Event(String type,String from,String text){}
+    public record SnapOffer(String from,String id,long expires){}
+    public record SnapView(String from,String id,BufferedImage photo,long expires){}
+    private final LinkedHashMap<String,SnapOffer> snaps=new LinkedHashMap<>();
+    private String snapRequest="",snapFrom="";
+    private long snapUntil;
+    private SnapView snapView;
+    static final long SNAP_VIEW_NANOS=10_000_000_000L;
+    public final String me;
+    public volatile String number="";
+    public final Map<String,String> numbers=new ConcurrentHashMap<>();
+    public volatile String status="Offline",callId="",caller="";
+    public volatile boolean snapSupported,online,active,incoming,outgoing,video,mic,camera,speaker,recording;
+    public volatile long callSince;
+    public final Set<String> contacts=names(),requests=names(),blocked=names(),present=names(),participants=names(),invited=names(),holding=names();
+    public final Map<String,Integer> cases=new ConcurrentHashMap<>();
+    public final List<Call> recent=new CopyOnWriteArrayList<>();
+    public final Map<String,BufferedImage> frames=new ConcurrentHashMap<>();
+    public final Queue<Event> events=new ArrayBlockingQueue<>(256);
+    private final Map<String,List<Msg>> chats=new ConcurrentHashMap<>();
+    private final Map<String,Long> typingUntil=new ConcurrentHashMap<>(),typedAt=new ConcurrentHashMap<>(),readAt=new ConcurrentHashMap<>();
+    private volatile Link link;
+    private volatile long generation;
+    private volatile String posture="0,0";
+    private volatile Thread connector;
+    private final Map<String,Decoder> decoders=new HashMap<>();
+    private BufferedImage pendingImage;
+    private boolean encoding;
+    private long nextFrame;
+    private long cameraGeneration;
+    private String pendingDial="";
+    private volatile long micGeneration,recordGeneration,playGeneration;
+    private volatile TargetDataLine micLine,noteLine;
+    private final Map<String,Playback> outputs=new ConcurrentHashMap<>();
+    private final Set<String> failedOutputs=names();
+    private static final AudioFormat PCM=new AudioFormat(16000f,16,1,true,false);
+    private static Set<String> names(){return new ConcurrentSkipListSet<>();}
+    public Comms(String name){me=Objects.requireNonNull(name);}
+    private void event(String type,String from,String text){
+        Event e=new Event(type,from,text);
+        if(!events.offer(e)){events.poll();events.offer(e);}
+    }
+    public void connect(String host,int port,String token){connect(host,port,token,"");}
+    public synchronized void connect(String host,int port,String token,String pin){
+        disconnect();reset();events.clear();
+        if(!Wire.name(me)){failure("Use a Minecraft username with 1–16 letters, digits or underscores");return;}
+        if(host==null||host.isBlank()||port<1||port>65535){failure("Check the relay host and port");return;}
+        if(token==null||token.isBlank()||token.length()>128){failure("Enter the relay token for "+me);return;}
+        if(pin!=null&&!pin.isBlank()&&!pin.trim().replace(":","").matches("[a-fA-F0-9]{64}")){
+            failure("Expected a 64-digit SHA-256 certificate fingerprint");return;
+        }
+        final long epoch=generation;
+        status="Connecting";
+        connector=Thread.startVirtualThread(()->run(epoch,host.trim(),port,token.trim(),pin==null?"":pin.trim()));
+    }
+    private void failure(String why){status=why;event("status","",why);}
+    private void run(long epoch,String host,int port,String token,String pin){
+        int wait=1;
+        while(epoch==generation){
+            Link io=null;
+            Thread ping=null;
+            String reason="Relay closed the connection";
+            boolean retry=true;
+            try(Socket socket=Wire.dial(host,port,pin)){
+                io=new Link(socket,true);
+                synchronized(this){if(epoch!=generation)return;link=io;}
+                io.out.writeInt(0x504F4301);io.out.writeUTF(me);io.out.writeUTF(token);io.out.flush();
+                String reply=io.in.readUTF();
+                if(!reply.equals("OK")){
+                    reason=reply.equals("Account already connected")?reply:"Invalid account or token";
+                    retry=reply.equals("Account already connected");
+                }else{
+                    socket.setSoTimeout(35000);
+                    synchronized(this){if(epoch!=generation)return;reset();status="Syncing";}
+                    Link target=io;
+                    ping=Thread.startVirtualThread(()->{
+                        try {while(!socket.isClosed()){Thread.sleep(9000);target.send("PING","","");}}
+                        catch(InterruptedException ignored){}
+                    });
+                    while(epoch==generation){
+                        P p=P.read(io.in);
+                        if(epoch!=generation)return;
+                        receive(epoch,p);
+                        if(online)wait=1;
+                    }
+                }
+            }catch(Exception e){
+                if(e instanceof javax.net.ssl.SSLException || e instanceof java.security.GeneralSecurityException){
+                    reason="TLS failed. Check the certificate, fingerprint and relay settings";retry=false;
+                }else if(e instanceof UnknownHostException)reason="Relay host not found";
+                else if(e instanceof ConnectException)reason="Relay unavailable at "+host+":"+port;
+                else if(e instanceof SocketTimeoutException)reason="Relay timed out";
+                else if(!(e instanceof EOFException))reason="Relay connection failed: "+e.getClass().getSimpleName();
+            }finally{
+                if(ping!=null)ping.interrupt();
+                if(io!=null)io.close();
+                synchronized(this){
+                    if(epoch==generation){
+                        online=false;link=null;stopCall();cancelNote();clearPresence();
+                        failure(reason+(retry?" · retry in "+wait+"s":""));
+                    }
+                }
+            }
+            if(!retry||epoch!=generation)return;
+            try{Thread.sleep(wait*1000L);}catch(InterruptedException e){return;}
+            wait=Math.min(wait*2,30);
+        }
+    }
+    private void clearPresence(){snapSupported=false;clearSnaps();present.clear();cases.clear();holding.clear();typingUntil.clear();number="";numbers.clear();}
+    private void reset(){
+        clearPresence();contacts.clear();requests.clear();blocked.clear();recent.clear();
+        chats.clear();retained.clear();retainedBytes=0;typedAt.clear();readAt.clear();
+    }
+    public synchronized void disconnect(){
+        generation++;online=false;
+        Thread run=connector;connector=null;if(run!=null)run.interrupt();
+        Link old=link;link=null;
+        if(old!=null)old.close();
+        stopCall();cancelNote();playGeneration++;clearPresence();status="Offline";
+    }
+    @Override public void close(){disconnect();}
+    private void emit(P p){
+        Link io=link;if(io!=null&&online)io.send(p);
+        else if(!p.live()&&!Set.of("HOLD","TYPE","READ","CAM").contains(p.op()))event("status","","Connect to the relay first");
+    }
+    private void sendOp(String op,String peer,String data){
+        if(Wire.name(peer)&&!peer.equals(me))emit(new P(op,peer,data));
+        else event("status","","Enter another player's username");
+    }
+    public List<Msg> messages(String peer){return peer==null?List.of():chats.getOrDefault(peer,List.of());}
+    public boolean typingNow(String peer){return peer!=null&&typingUntil.getOrDefault(peer,0L)>System.currentTimeMillis();}
+    public void request(String peer){sendOp("REQUEST",peer,"");}
+    public void requestNumber(String digits){
+        if(digits==null||!digits.matches("[0-9]{7}")){event("status","","Enter exactly 7 digits");return;}
+        emit(new P("REQUEST_NUMBER","",digits));
+    }
+    public void accept(String peer){sendOp("ACCEPT",peer,"");}
+    public void block(String peer,boolean value){sendOp("BLOCK",peer,value?"1":"0");}
+    public void send(String peer,String text){
+        if(text==null || text.isBlank())return;
+        if(text.length()>2000){event("status","","Message exceeds 2,000 characters");return;}
+        sendOp("TEXT",peer,text);
+    }
+    public void typing(String peer){
+        if(!online||peer==null||!contacts.contains(peer))return;
+        long now=System.currentTimeMillis();
+        if(now-typedAt.getOrDefault(peer,0L)>900){typedAt.put(peer,now);emit(new P("TYPE",peer,""));}
+    }
+    public void read(String peer){
+        if(!online||peer==null||!contacts.contains(peer))return;
+        List<Msg> ms=messages(peer);
+        for(int i=ms.size()-1;i>=0;i--){
+            Msg m=ms.get(i);if(!m.from().equals(peer))continue;
+            if(!m.read()&&readAt.getOrDefault(peer,0L)<m.time()){
+                readAt.put(peer,m.time());emit(new P("READ",peer,"","",m.time(),Wire.NONE));
+            }
+            break;
+        }
+    }
+    public synchronized void call(String peer,boolean withVideo){
+        if(!callId.isEmpty())return;
+        if(!Wire.name(peer)||peer.equals(me)){event("status","","Enter another player's username");return;}
+        pendingDial=UUID.randomUUID().toString();
+        emit(new P("CALL",peer,withVideo?"1":"0",pendingDial));
+    }
+    public void answer(boolean accept){if(incoming)emit(new P("ANSWER","",accept?"1":"0",callId));}
+    public void invite(String peer){if(active&&Wire.name(peer))emit(new P("INVITE",peer,"",callId));}
+    public synchronized void hangup(){
+        if(!callId.isEmpty())emit(new P("HANG","","",callId));
+        stopCall();
+    }
+    public void game(String peer,String payload){
+        if(payload!=null&&payload.length()<=4096)sendOp("GAME",peer,payload);
+        else event("status","","Game message too large");
+    }
+    public void presence(boolean held,int rgb){
+        String newPosture=(held?"1,":"0,")+rgb;
+        if(newPosture.equals(posture))return;posture=newPosture;
+        if(online)emit(new P("HOLD","",posture));
+    }
+    private static void replaceNames(Set<String> target,String data) {
+        Set<String> next=new HashSet<>();
+        for(String name:data.split(","))if(Wire.name(name))next.add(name);
+        target.retainAll(next);target.addAll(next);
+    }
+    private void receive(long epoch,P p)throws IOException{
+        String a=p.peer(),d=p.data(),op=p.op();
+        BufferedImage img=null;
+        if(op.equals("SNAP_VIEW")&&(p.bytes().length>300_000||!p.isJpeg()))return;
+        if(op.equals("PHOTO")||op.equals("SNAP_VIEW")){
+            try {img=decode(p.bytes(),1280);}
+            catch(IOException | RuntimeException e){return;}
+            if(img==null)return;
+        }
+        synchronized(this){
+            if(generation!=epoch)return;
+            switch(op){
+                case "FEATURES" -> {if(a.isEmpty()&&d.equals("snap1"))snapSupported=true;}
+                case "READY" -> {
+                    number=d.matches("[0-9]{7}")?d:"";
+                    online=true;status="Connected";if(snapSupported)emit(new P("FEATURES","","snap1"));emit(new P("HOLD","",posture));event("status","",status);
+                }
+                case "PRESENT" -> {
+                    if(!Wire.name(a)||!d.matches("[01],-?[0-9]{1,10}"))return;
+                    present.add(a);cases.put(a,Integer.parseInt(d.substring(2)));
+                    if(d.startsWith("1"))holding.add(a);else holding.remove(a);
+                }
+                case "AWAY" -> {forgetSnaps(a);present.remove(a);cases.remove(a);holding.remove(a);typingUntil.remove(a);}
+                case "REQUEST" -> {requests.add(a);if(online)event("request",a,"Contact request");}
+                case "CONTACT" -> {
+                    if(!Wire.name(a)||a.equals(me)||blocked.contains(a))return;
+                    requests.remove(a);contacts.add(a);
+                    if(d.matches("[0-9]{7}"))numbers.put(a,d);
+                    if(online)event("status",a,"Contact added");
+                }
+                case "REMOVE" -> {forgetSnaps(a);numbers.remove(a);contacts.remove(a);requests.remove(a);typingUntil.remove(a);}
+                case "BLOCK" -> {if(d.equals("1")){forgetSnaps(a);numbers.remove(a);blocked.add(a);}else blocked.remove(a);}
+                case "SNAP_OFFER" -> {
+                    if(!snapSupported||!online||!contacts.contains(a)||blocked.contains(a)||!validSnapId(p.id())||p.time()<1||p.time()>60_000||p.bytes().length!=0)return;
+                    purgeSnaps();
+                    if(snaps.size()<32){
+                        snaps.put(p.id(),new SnapOffer(a,p.id(),System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(p.time())));
+                        event("snap",a,"New Snap");
+                    }
+                }
+                case "SNAP_VIEW" -> {
+                    if(!online||!contacts.contains(a)||blocked.contains(a)||!p.id().equals(snapRequest)||!a.equals(snapFrom)||snapUntil<=System.nanoTime()||p.time()<1||p.time()>10_000)return;
+                    snaps.remove(p.id());snapRequest="";snapFrom="";snapUntil=0;
+                    snapView=new SnapView(a,p.id(),img,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(p.time()));
+                }
+                case "SNAP_GONE" -> {
+                    snaps.remove(p.id());
+                    if(p.id().equals(snapRequest))cancelSnapView();
+                    // An already claimed view stays until its own short timer ends.
+                }
+                case "SNAP_STATUS" -> {if(contacts.contains(a))event("status",a,d);}
+                case "TEXT","PHOTO","VOICE" -> {
+                    int sep=p.id().indexOf('/');
+                    if(sep<1||sep>16)return;
+                    String from=p.id().substring(0,sep);
+                    if(!Wire.name(from)||!Wire.name(a)||(!me.equals(from)&&!me.equals(a)))return;
+                    String peer=from.equals(me)?a:from;
+                    byte[] voice=op.equals("VOICE")?p.bytes():null;
+                    Msg msg=new Msg(from,a,d,img,Math.abs(p.time()),p.time()<0,p.id(),voice);
+                    ArrayList<Msg> copy=new ArrayList<>(messages(peer));
+                    copy.add(msg);
+                    if(copy.size()>280)copy.removeFirst();
+                    chats.put(peer,List.copyOf(copy));
+                    remember(msg);
+                    if(from.equals(me)&&img!=null&&online)event("status",peer,"Photo sent");
+                    if(!from.equals(me)){
+                        typingUntil.remove(from);
+                        if(online)event("message",from,img!=null?"Photo":voice!=null?"Voice message":d);
+                    }
+                }
+                case "READ","SEEN" -> {
+                    String sender=op.equals("READ")?me:a;
+                    ArrayList<Msg> changed=new ArrayList<>(messages(a));
+                    changed.replaceAll(m->m.from().equals(sender)&&m.time()<=p.time()&&!m.read()?
+                        new Msg(m.from(),m.to(),m.text(),m.photo(),m.time(),true,m.id(),m.voice()):m);
+                    chats.put(a,List.copyOf(changed));
+                }
+                case "TYPE" -> typingUntil.put(a,System.currentTimeMillis()+2400);
+                case "GAME" -> event("game",a,d);
+                case "RING" -> {
+                    stopCall();callId=p.id();caller=a;video=d.equals("1");incoming=true;
+                    event("incoming",a,video?"FaceTime Video":"Incoming call");
+                }
+                case "PLACED" -> {
+                    // The player can hang up before the first round-trip finishes.
+                    if(pendingDial.isEmpty()||!pendingDial.equals(d))emit(new P("HANG","","",p.id()));
+                    else {pendingDial="";callId=p.id();caller=a;}
+                }
+                case "ROOM" -> {
+                    String[] parts=d.split("\\|",-1);if(parts.length!=3)return;
+                    if(callId.isEmpty()||!callId.equals(p.id()))return;
+                    boolean priorActive=active;
+                    callId=p.id();video=parts[0].equals("1");incoming=false;
+                    replaceNames(participants,parts[1]);replaceNames(invited,parts[2]);
+                    if(!participants.contains(me)){stopCall();return;}
+                    frames.keySet().removeIf(n->!participants.contains(n));
+                    decoders.keySet().retainAll(participants);
+                    for(String n:List.copyOf(outputs.keySet()))if(!participants.contains(n))stopPlayback(n);
+                    if(caller.isEmpty()||(!participants.contains(caller)&&!invited.contains(caller))){
+                        caller=participants.stream().filter(x->!x.equals(me)).findFirst().orElseGet(()->invited.stream().findFirst().orElse(a));
+                    }
+                    active=participants.size()>=2;outgoing=!active;
+                    if(!priorActive && active){
+                        callSince=System.currentTimeMillis();camera=false;
+                        event("status",caller,"Connected");
+                    }
+                }
+                case "LOG" -> {
+                    if(d.length()>1)recent.addFirst(new Call(a,d.startsWith("1"),d.substring(1),p.time()));
+                    if(recent.size()>32)recent.removeLast();
+                }
+                case "END" -> {if(p.id().equals(callId)){stopCall();event("status",a,d);}}
+                case "FRAME","AUDIO","CAM" -> {
+                    if(!active||!p.id().equals(callId)||!participants.contains(a)||a.equals(me))return;
+                    if(op.equals("FRAME")&&video&&p.bytes().length<=120_000&&p.isJpeg())
+                        decoders.computeIfAbsent(a,Decoder::new).offer(p.bytes());
+                    else if(op.equals("CAM")){decoders.remove(a);frames.remove(a);}
+                    else if(op.equals("AUDIO")&&p.bytes().length==640&&!failedOutputs.contains(a))
+                        outputs.computeIfAbsent(a,Playback::new).offer(p.bytes());
+                }
+                case "ERR","INFO" -> event("status",a,d);
+                default -> {}
+            }
+        }
+    }
+    private final Deque<Msg> retained=new ArrayDeque<>();
+    private long retainedBytes;
+    private static long size(Msg m){return m.photo()!=null ? 4L*m.photo().getWidth()*m.photo().getHeight() : m.voice()!=null?m.voice().length:128;}
+    private void remember(Msg msg){
+        retained.addLast(msg);retainedBytes+=size(msg);
+        while(retained.size()>280||retainedBytes>64_000_000){
+            Msg first=retained.removeFirst();retainedBytes-=size(first);
+            String peer=first.from().equals(me)?first.to():first.from();
+            chats.computeIfPresent(peer,(k,list)->list.stream().filter(m->!m.id().equals(first.id())).toList());
+        }
+    }
+    private void stopCall(){
+        pendingDial="";cameraGeneration++;pendingImage=null;decoders.clear();
+        active=incoming=outgoing=video=camera=speaker=false;
+        mic(false);
+        for(String n:List.copyOf(outputs.keySet()))stopPlayback(n);
+        failedOutputs.clear();frames.clear();participants.clear();invited.clear();
+        callId=caller="";callSince=0;
+    }
+    public synchronized void camera(boolean enabled){
+        camera=enabled&&active&&video;
+        if(!camera){
+            cameraGeneration++;pendingImage=null;
+            frames.remove(me);
+            if(active)emit(new P("CAM","","",callId));
+        }
+    }
+    public void speaker(boolean enabled){speaker=enabled;}
+    synchronized long captureSession(){return active&&video&&camera?cameraGeneration:-1;}
+    synchronized void frame(BufferedImage image,long session){
+        if(session>=0&&session==cameraGeneration)frame(image);
+    }
+    public synchronized void frame(BufferedImage image){
+        if(image==null||!camera||!active||!video)return;
+        pendingImage=image;
+        if(!encoding){encoding=true;Thread.startVirtualThread(this::encodeFrames);}
+    }
+    // One encoder plus a replaceable pending frame. Capture and drawing never wait on JPEG work.
+    private void encodeFrames(){
+        for(;;){
+            long wait=nextFrame-System.nanoTime();
+            if(wait>0){LockSupport.parkNanos(wait);continue;}
+            BufferedImage image;long seq;String id;
+            synchronized(this){
+                if(pendingImage==null){encoding=false;return;}
+                image=pendingImage;pendingImage=null;id=callId;seq=cameraGeneration;
+                nextFrame=System.nanoTime()+33_333_333L;
+            }
+            try {
+                byte[] jpeg=jpeg(image,432,66_000);
+                synchronized(this){
+                    if(active&&camera&&callId.equals(id)&&seq==cameraGeneration){
+                        frames.put(me,image);
+                        emit(new P("FRAME","","",id,0,jpeg));
+                    }
+                }
+            }catch(IOException | RuntimeException ignored){}
+        }
+    }
+    /** A removed decoder can never restore a preview after CAM, leave or end. */
+    private final class Decoder {
+        final String peer;
+        byte[] pending;
+        boolean running;
+        Decoder(String peer){this.peer=peer;}
+        void offer(byte[] bytes){
+            pending=bytes;
+            if(!running){running=true;Thread.startVirtualThread(this::run);}
+        }
+        void run(){
+            for(;;){
+                byte[] bytes;
+                synchronized(Comms.this){
+                    if(decoders.get(peer)!=this||pending==null){running=false;return;}
+                    bytes=pending;pending=null;
+                }
+                try{
+                    BufferedImage image=decode(bytes,640);
+                    synchronized(Comms.this){
+                        if(decoders.get(peer)!=this)return;
+                        if(image!=null)frames.put(peer,image);
+                    }
+                }catch(IOException | RuntimeException ignored){}
+            }
+        }
+    }
+    private static boolean validSnapId(String id){try{return UUID.fromString(id).toString().equals(id);}catch(IllegalArgumentException e){return false;}}
+    private void purgeSnaps(){
+        long now=System.nanoTime();snaps.values().removeIf(s->s.expires()<=now);
+        if(snapView!=null&&snapView.expires()<=now)snapView=null;
+        if(!snapRequest.isEmpty()&&snapUntil<=now)cancelSnapView();
+    }
+    synchronized void clearSnaps(){snaps.clear();cancelSnapView();}
+    private void forgetSnaps(String peer){
+        snaps.values().removeIf(s->s.from().equals(peer));
+        if(snapFrom.equals(peer)||(snapView!=null&&snapView.from().equals(peer)))cancelSnapView();
+    }
+    public synchronized List<SnapOffer> snapOffers(){purgeSnaps();return List.copyOf(snaps.values());}
+    public synchronized boolean openSnap(String id){
+        purgeSnaps();SnapOffer offer=snaps.remove(id);
+        if(!online||offer==null||!contacts.contains(offer.from())||blocked.contains(offer.from()))return false;
+        cancelSnapView();snapRequest=id;snapFrom=offer.from();snapUntil=System.nanoTime()+SNAP_VIEW_NANOS;
+        emit(new P("SNAP_OPEN",offer.from(),"",id));return true;
+    }
+    public synchronized boolean dismissSnap(String id){
+        purgeSnaps();SnapOffer offer=snaps.remove(id);
+        if(!online||offer==null)return false;
+        emit(new P("SNAP_DISMISS",offer.from(),"",id));return true;
+    }
+    synchronized SnapView currentSnap(){purgeSnaps();return snapView;}
+    public synchronized void cancelSnapView(){snapRequest="";snapFrom="";snapUntil=0;snapView=null;}
+    public synchronized boolean snapPending(){purgeSnaps();return !snapRequest.isEmpty();}
+    public synchronized boolean sendSnap(String peer,BufferedImage image){
+        if(image==null||!Wire.name(peer)||!snapSupported||!online||!contacts.contains(peer)||!present.contains(peer)||blocked.contains(peer))return false;
+        long epoch=generation;
+        Thread.startVirtualThread(()->{
+            try{
+                byte[] data=jpeg(image,720,300_000);
+                synchronized(this){if(epoch==generation&&online&&contacts.contains(peer)&&present.contains(peer)&&!blocked.contains(peer))emit(new P("SNAP",peer,"","",0,data));}
+            }catch(IOException|RuntimeException e){event("status",peer,"Could not prepare Snap");}
+        });return true;
+    }
+    public void photo(String peer,BufferedImage image){photo(peer,image,"");}
+    public void photo(String peer,BufferedImage image,String caption){
+        if(image==null||!Wire.name(peer))return;
+        long epoch=generation;
+        Thread.startVirtualThread(()->{
+            try {
+                byte[] data=jpeg(image,1024,Wire.MAX);
+                synchronized(this){
+                    if(epoch!=generation)return;
+                    emit(new P("PHOTO",peer,"","",0,data));
+                    if(!caption.isBlank())send(peer,caption);
+                }
+            }catch(IOException | RuntimeException e){event("status",peer,"Could not prepare image");}
+        });
+    }
+    static byte[] jpeg(BufferedImage image,int max,int limit)throws IOException{
+        while(max>=64){
+            double ratio=Math.min(1d,(double)max/Math.max(image.getWidth(),image.getHeight()));
+            BufferedImage scaled=new BufferedImage(Math.max(1,(int)(image.getWidth()*ratio)),Math.max(1,(int)(image.getHeight()*ratio)),BufferedImage.TYPE_INT_RGB);
+            Graphics2D g=scaled.createGraphics();
+            try {g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g.drawImage(image,0,0,scaled.getWidth(),scaled.getHeight(),null);
+            }finally{g.dispose();}
+            ByteArrayOutputStream buf=new ByteArrayOutputStream();
+            try(MemoryCacheImageOutputStream stream=new MemoryCacheImageOutputStream(buf)){
+                if(!ImageIO.write(scaled,"jpg",stream))throw new IOException("No JPEG writer");
+            }
+            if(buf.size()<=limit)return buf.toByteArray();
+            max=max*3/4;
+        }
+        throw new IOException("Image too large");
+    }
+    static BufferedImage decode(byte[] bytes,int limit)throws IOException{
+        try(var data=new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))){
+            ImageReader reader=ImageIO.getImageReadersByFormatName("JPEG").next();
+            try {
+                reader.setInput(data,true,true);
+                int w=reader.getWidth(0),h=reader.getHeight(0);
+                if(w<=0||h<=0||w>limit||h>limit)return null;
+                return reader.read(0);
+            }finally{reader.dispose();}
+        }
+    }
+    /** Input is never opened by a call invitation, acceptance or camera switch. */
+    public synchronized void mic(boolean enabled) {
+        if(enabled&&mic&&active)return;
+        micGeneration++;mic=false;
+        closeInput(micLine);micLine=null;
+        if(!enabled||!active)return;
+        if(recording){event("status","","Stop recording a voice note first");return;}
+        long seq=micGeneration;
+        String id=callId;
+        mic=true;
+        Thread.ofPlatform().daemon().name("Pocket microphone").start(()->{
+            TargetDataLine input=null;
+            try {
+                input=AudioSystem.getTargetDataLine(PCM);
+                input.open(PCM,3200);
+                synchronized(this){if(!mic||seq!=micGeneration)return;micLine=input;}
+                input.start();
+                while(mic&&active&&seq==micGeneration){
+                    byte[] data=new byte[640];
+                    int got=input.read(data,0,data.length);
+                    synchronized(this){
+                        if(!mic||!active||seq!=micGeneration||!id.equals(callId))break;
+                        if(got!=data.length)break;
+                        emit(new P("AUDIO","","",id,0,data));
+                    }
+                }
+            }catch(Exception e){
+                if(seq==micGeneration)event("status","","Microphone unavailable. Check the input device and permission.");
+            }finally{
+                if(input!=null)input.close();
+                synchronized(this){if(seq==micGeneration){mic=false;micLine=null;}}
+            }
+        });
+    }
+    private static void closeInput(TargetDataLine line){
+        if(line!=null)Thread.startVirtualThread(line::close);
+    }
+    synchronized void cancelNote(){recordGeneration++;recording=false;closeInput(noteLine);noteLine=null;}
+    public synchronized void record(boolean start,String peer) {
+        if(!start){recording=false;closeInput(noteLine);return;}
+        if(recording||mic||!online||peer==null||!contacts.contains(peer)){
+            event("status","","Voice notes require a connected contact and a free microphone");return;
+        }
+        long seq=++recordGeneration;
+        recording=true;
+        Thread.ofPlatform().daemon().name("Pocket voice note").start(()->{
+            TargetDataLine line=null;
+            ByteArrayOutputStream data=new ByteArrayOutputStream();
+            try{
+                line=AudioSystem.getTargetDataLine(PCM);
+                line.open(PCM,3200);
+                synchronized(this){if(!recording||seq!=recordGeneration)return;noteLine=line;}
+                line.start();
+                byte[] buf=new byte[640];
+                while(recording&&seq==recordGeneration&&data.size()+buf.length<=Wire.MAX){
+                    int len=line.read(buf,0,buf.length);
+                    if(len<=0)break;
+                    data.write(buf,0,len);
+                }
+            }catch(Exception e){
+                if(recording&&seq==recordGeneration)event("status",peer,"Unable to record from microphone");
+            }finally{
+                if(line!=null)line.close();
+                synchronized(this){
+                    if(seq==recordGeneration){
+                        recording=false;noteLine=null;
+                        if(data.size()>0&&online)emit(new P("VOICE",peer,"","",0,data.toByteArray()));
+                    }
+                }
+            }
+        });
+    }
+    public synchronized void play(byte[] bytes) {
+        long seq=++playGeneration;
+        if(bytes==null||bytes.length<2||bytes.length>Wire.MAX||bytes.length%2!=0)return;
+        Thread.ofPlatform().daemon().name("Pocket voice playback").start(()->{
+            try(SourceDataLine line=AudioSystem.getSourceDataLine(PCM)){
+                line.open(PCM,3200);line.start();
+                for(int off=0;off<bytes.length&&seq==playGeneration;off+=640)
+                    line.write(bytes,off,Math.min(640,bytes.length-off));
+                if(seq==playGeneration)line.drain();else line.flush();
+            }catch(Exception e){event("status","","Playback device unavailable");}
+        });
+    }
+    private void stopPlayback(String peer){
+        Playback out=outputs.remove(peer);if(out!=null)out.stop();failedOutputs.remove(peer);
+    }
+    private final class Playback {
+        final ArrayBlockingQueue<byte[]> buffers=new ArrayBlockingQueue<>(8);
+        final Thread worker;
+        volatile boolean stopped;
+        Playback(String peer){
+            worker=Thread.ofPlatform().daemon().name("Pocket call output").start(()->{
+                try(SourceDataLine line=AudioSystem.getSourceDataLine(PCM)){
+                    line.open(PCM,3200);line.start();
+                    while(!stopped){
+                        byte[] data=buffers.take();
+                        if(!speaker){
+                            for(int i=0;i<data.length;i+=2){
+                                int s=(short)((data[i]&255)|(data[i+1]<<8));
+                                int v=s*2/3;data[i]=(byte)v;data[i+1]=(byte)(v>>8);
+                            }
+                        }
+                        line.write(data,0,data.length);
+                    }
+                }catch(InterruptedException ignored){}
+                catch(Exception e){
+                    synchronized(Comms.this){
+                        if(!stopped&&active&&failedOutputs.add(peer))event("status",peer,"Call output unavailable");
+                    }
+                }
+            });
+        }
+        void offer(byte[] bytes){if(!buffers.offer(bytes)){buffers.poll();buffers.offer(bytes);}}
+        void stop(){stopped=true;buffers.clear();worker.interrupt();}
+    }
+}
+

@@ -1,0 +1,924 @@
+package dev.pocket;
+
+import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.List;
+import java.nio.file.Path;
+import java.util.function.*;
+
+/** Retained, world-independent phone. All interaction and layout are on the client thread. */
+final class Phone extends Display implements AutoCloseable {
+    static final String[] APPS={"FaceTime","Phone","Contacts","Craftle","Checkers","Chess","Fence Wars","Flappy Cluck","Shipwrecked","Slime Trail","Clock","Pixel Paddle","Camera","Library","8 Block Pool","Stone Paper Scissors","Google","Maps","Snap","Notes","Weather","Music","YouTube","Assistant"};
+    static final List<String> OPTIONAL_APPS=List.of("Google","Maps","Snap","Notes","Weather","Music","YouTube","Assistant");
+    static final String[] DOCK={"App Store","Settings","Messages","Rail Runners"};
+    static final int[] CASES={0xd5333e,0x23c9de,0x363740,0xffc22e,0xad85ef,0x58c994};
+    static final DateTimeFormatter SHORT=DateTimeFormatter.ofPattern("h:mm",Locale.ENGLISH);
+    static final DateTimeFormatter DATE=DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH);
+    BufferedImage portrait,landscape,body,side,alert;
+    final Quality quality=new Quality();
+    final SettingsUI settingsUI=new SettingsUI();
+    final NetworkUI networkUI=new NetworkUI();
+    final GoogleView google=new GoogleView();
+    final YouTubeUI youtube=new YouTubeUI();
+    final AssistantUI assistant=new AssistantUI();
+    final MapsUI maps=new MapsUI();
+    final SnapUI snap=new SnapUI();
+    final NotesUI notesUI=new NotesUI();
+    final WeatherUI weatherUI=new WeatherUI();
+    final MusicUI music;
+    final Handset handset=new Handset();
+    int density;
+    void density(int scale){
+        if(density==scale)return;
+        handset.reset();density=scale;
+        portrait=landscape=body=side=alert=null;
+        portrait=canvas(360*scale,640*scale);landscape=canvas(640*scale,360*scale);
+        body=canvas(396*scale,680*scale);side=canvas(680*scale,396*scale);alert=canvas(360*scale,70*scale);
+    }
+    final Album album;
+    final PhotoAlbums photoAlbums;
+    final VideoRecorder recorder;
+    final VideoPlayer videoPlayer=new VideoPlayer();
+    final Comms net;
+    final Games games=new Games();
+    final Motion motion=new Motion();
+    boolean lowering,reverse;
+    long noticeStart;
+    String hudHint="Open phone";
+    boolean heldPlay(){
+        return switch(page){case "Rail Runners","Flappy Cluck","Pixel Paddle","Slime Trail" -> true;default -> false;};
+    }
+    void keyInHand(int key){
+        if(!lowering||alarm||net.incoming)return;
+        if(heldPlay())games.key(key==265&&page.equals("Rail Runners")?32:key);
+        else if(page.equals("Camera")&&key==265)take();
+    }
+    final LinkedHashMap<String,BufferedImage> recent=new LinkedHashMap<>();
+    final Map<String,String> inputs=new HashMap<>();
+    record Route(String name,String peer){}
+    final Deque<Route> stack=new ArrayDeque<>();
+    final Set<String> titles=new HashSet<>(Arrays.asList(Games.TITLES));
+    String page="Lock",peer="",input="",note="",sender="",target="",match="",challenger="",selectedGame="",photoOrigin="";
+    long noteUntil,lastRing,transition,wake=System.currentTimeMillis(),now=wake,stopStart,stopPast,timerEnd,shutter,flash;
+    int homePage,scroll,limit,caseRgb,zoom=1,filter,delay,volume,ring;
+    boolean sharePosition,outbound,selfie,ready=true,alarm,focused,select,dragging;
+    volatile BufferedImage frame;
+    boolean directPreview,requestPhoto;
+    BufferedImage photo;
+    Runnable openFolder=()->{},openWifi=()->{},openVideos=()->{};
+    Consumer<Path> playVideo=path->{};
+    Consumer<java.net.URI> openWeb=uri->info("Open Google in your browser");
+    Supplier<String> clipboard=()->"";
+    Consumer<String> copy=s->{};
+    IntConsumer sound=n->{};
+    Supplier<String> location=()->"";
+    Phone(Path path,String name){
+        album=new Album(path);photoAlbums=new PhotoAlbums(album);music=new MusicUI(path.resolve("music")); recorder=new VideoRecorder(path.resolve("videos"));net=new Comms(name);density(album.yes("standard")?1:2);
+        quality.load(this);
+        caseRgb=number("case",CASES[0]);volume=Math.clamp(number("volume",3),0,4);ring=Math.floorMod(number("ring",0),3);
+        inputs.put("host",album.get("host","127.0.0.1")); inputs.put("port",album.get("port","24751"));inputs.put("pin",album.get("pin",""));
+        games.publish=data->{if(!games.friend.isEmpty())net.game(games.friend,data);};
+    }
+    int number(String key,int fallback){try{return Integer.parseInt(album.get(key,""));}catch(NumberFormatException e){return fallback;}}
+    boolean game(){return titles.contains(page);}
+    boolean wide(){return game()&&Games.wide(page);}
+    boolean calling(){return net.incoming||net.active||net.outgoing;}
+    boolean video(){return net.active&&net.video&&net.camera;}
+    String webcamCall="";
+    BufferedImage webcamPreview;
+    boolean callSelfie=true;
+    private String cameraCallId="";
+    boolean callGameVideo(){return page.equals("Call")&&video()&&webcamCall.isEmpty();}
+    boolean captureFront(){return page.equals("Camera")?selfie:callGameVideo()&&callSelfie;}
+    boolean wantsCamera(){return webcamCall.isEmpty()&&(page.equals("Camera")||callGameVideo());}
+    void syncCallCamera(){
+        String id=net.callId;
+        if(!cameraCallId.equals(id)){
+            cameraCallId=id;callSelfie=true;
+            if(page.equals("Call")||page.equals("Webcam"))frame=null;
+        }
+    }
+    void stopCallGameCamera(){
+        if(webcamCall.isEmpty()&&net.camera)net.camera(false);
+        if(page.equals("Call")||page.equals("Webcam"))frame=null;
+    }
+    void toggleCallCamera(){
+        if(!page.equals("Call")||!net.active||!net.video)return;
+        syncCallCamera();
+        if(!webcamCall.isEmpty()){endWebcam();frame=null;return;}
+        if(net.camera){stopCallGameCamera();return;}
+        frame=null;net.camera(true);
+    }
+    void flipCallCamera(){
+        if(!page.equals("Call")||!net.active||!net.video||!webcamCall.isEmpty())return;
+        syncCallCamera();
+        boolean sharing=callGameVideo();
+        // Revoke queued captures/JPEGs from the old lens before switching. No device access.
+        if(sharing)net.camera(false);
+        callSelfie=!callSelfie;frame=null;
+        if(sharing)net.camera(true);
+    }
+    void openCallWebcam(){
+        if(!page.equals("Call")||!net.active||!net.video||!webcamCall.isEmpty())return;
+        stopCallGameCamera();open("Webcam");
+    }
+    boolean webcamValid(){
+        return !webcamCall.isEmpty()&&webcamCall.equals(net.callId)&&net.active&&net.video&&
+                (page.equals("Webcam")||page.equals("Call")&&video());
+    }
+    void webcamFrame(BufferedImage image){
+        synchronized(net){
+            if(!webcamValid())return;
+            webcamPreview=image;
+            if(page.equals("Call")&&video())net.frame(image);
+        }
+    }
+    void endWebcam(){
+        if(!webcamCall.isEmpty()&&webcamCall.equals(net.callId)&&net.camera)net.camera(false);
+        webcamCall="";webcamPreview=null;
+    }
+    void webcam(){
+        title("Webcam");
+        if(webcamPreview!=null)cover(webcamPreview,15,98,330,248,18);
+        else{
+            rect(15,98,330,248,18,0x1a212d);
+            mid(webcamCall.isEmpty()?"Webcam off":"Waiting for permission…",180,220,-19,WHITE);
+        }
+        mid("Private preview",180,386,-19,ink);
+        mid("Uses your computer’s first camera.",180,419,15,sub);
+        mid("Sharing sends video to everyone in the call.",180,446,14,sub);
+        mid("Leaving the call screen stops the webcam.",180,472,14,sub);
+        if(webcamCall.isEmpty()){
+            button("Start preview",44,505,272,46,BLUE,()->{if(net.active&&net.video)webcamCall=net.callId;});
+        }else if(webcamPreview!=null){
+            button("Share webcam",44,505,272,46,GREEN,()->{
+                synchronized(net){
+                    if(!webcamValid())return;
+                    net.camera(true);back();
+                }
+            });
+        }
+        button("Cancel",104,566,152,40,0x6d7485,this::back);
+    }
+    boolean quiet(){return album.yes("quiet");}
+    void ping(int n){if(volume>0)sound.accept(n);}
+    void info(String msg){notify("",msg,"");}
+    void notify(String from,String msg,String link){
+        note=msg;sender=from;target=link;noticeStart=now;noteUntil=now+3400;
+    }
+    void away(long elapsedNanos){
+        // Keep relay history and allow a short world transfer without transmitting any media.
+        assistant.onHide();photoAlbums.lockIfPrivate(this);youtube.close();music.close();maps.suspend();snap.leave(this);videoPlayer.pause();focused=lowering=false;shutter=0;frame=null;endWebcam();google.close();if(page.equals("Camera"))CameraUI.leave(this);
+        net.presence(false,caseRgb);
+        if(net.mic)net.mic(false);
+        if(net.camera)net.camera(false);
+        if(net.recording)net.cancelNote();
+        if(net.outgoing||net.incoming||(net.active&&elapsedNanos>60_000_000_000L))net.hangup();
+    }
+    void tick(double dt,boolean focus){
+        now=System.currentTimeMillis();focused=focus;if(!focus||alarm||net.incoming)photoAlbums.lockIfPrivate(this);photoAlbums.tick(this);assistant.tick();snap.tick(this,focus);if(page.equals("Music")&&(!focus||alarm||net.incoming))music.pause();if(page.equals("Video")&&(!focus||alarm||net.incoming))videoPlayer.pause();
+        VideoRecorder.Result recorded=recorder.poll();
+        if(recorded!=null){
+            if(recorded.path()!=null)info(recorded.error().isEmpty()?"Video saved to Library":"Video saved - "+recorded.error());
+            else info(recorded.error().isEmpty()?"No video saved":recorded.error());
+        }
+        networkUI.tick(this);syncCallCamera();
+        if(!webcamCall.isEmpty()&&(!focus||!webcamValid()))endWebcam();
+        if(page.equals("Webcam")&&(!net.active||!net.video))back();
+        if(dt>0)advanceGame(dt,focus);
+        if(!album.error.isEmpty()){info(album.error);album.error="";}
+        if(timerEnd!=0&&now>=timerEnd){alarm=true;timerEnd=0;}
+        if(shutter!=0&&now>=shutter){shutter=0;if(page.equals("Camera")&&(focus||lowering))snap();}
+        if((alarm||net.incoming&&!quiet())&&now-lastRing>1750){lastRing=now;ping(4+ring);}
+        if((!focus||net.incoming||alarm)&&net.recording)net.cancelNote();
+        if(page.equals("Call")&&!calling()&&now-transition>550)back();
+        if(net.outgoing&&!outbound){noteUntil=0;open("Call");}
+        outbound=net.outgoing;
+        for(int i=0;i<40;i++){
+            var event=net.events.poll();if(event==null)break;
+            String a=event.from(),d=event.text();
+            switch(event.type()){
+                case "message" -> {
+                    if(focus&&page.equals("Thread")&&peer.equals(a)){net.read(a);scroll=0;}
+                    else if(!quiet()&&!a.equals(net.me)){notify(a,d,"Thread");ping(2);}
+                }
+                case "snap" -> {if(!quiet()){notify(a,"New Snap",installed("Snap")?"Snap":"App Store");ping(2);}}
+                case "request" -> {if(!quiet()){notify(a,d,"Contacts");ping(2);}}
+                case "status" -> {if(!d.equals("Connected")||!calling())notify(a,d,"");}
+                case "game" -> {
+                    if(d.startsWith("INVITE:")){
+                        String[] parts=d.split(":",3);
+                        if(parts.length==3&&titles.contains(parts[1])){
+                            match=d;challenger=a;selectedGame=parts[1];
+                            if(!quiet()){notify(a,"Play "+selectedGame+"?","Invitation");ping(2);}
+                        }
+                    }else{
+                        String previous=games.friend;
+                        try{games.friend=a;games.receive(d);}finally{games.friend=previous;}
+                    }
+                }
+            }
+        }
+    }
+    boolean plays(boolean focus){
+        return game()&&(focus||lowering&&heldPlay())&&!net.incoming&&!alarm;
+    }
+    void advanceGame(double dt,boolean focus){
+        if(!plays(focus)||dt<=0)return;
+        games.tick(dt);int snd=games.pollSound();if(snd!=0)ping(snd);
+        if(games.current.done&&games.current.best>number("best."+page,0))album.set("best."+page,games.current.best);
+    }
+    void remember(){
+        if((Arrays.asList(APPS).contains(page)||Arrays.asList(DOCK).contains(page))&&!page.equals("Camera")&&!Set.of("Library","Snap","YouTube","Google","Assistant").contains(page)){
+            recent.remove(page);recent.putFirst(page,resized(wide()?landscape:portrait,wide()?224:126,wide()?126:224));
+            if(recent.size()>10)recent.pollLastEntry();
+        }
+    }
+    void go(String name){
+        if(name.equals(page))return;
+        // Camera sharing is scoped to the call screen, just like physical webcam sharing.
+        if(page.equals("Call")&&webcamCall.isEmpty())stopCallGameCamera();
+        photoAlbums.leaving(this,name);
+        assistant.leave(this,name);
+        if(page.equals("Snap"))snap.leave(this);
+        if(page.equals("YouTube"))youtube.close();
+        if(page.equals("Music"))music.close();
+        if(page.equals("Video"))videoPlayer.close();
+        if(page.equals("Google"))google.close();
+        if(!webcamCall.isEmpty()&&!(page.equals("Webcam")&&name.equals("Call")&&video()))endWebcam();
+        if(net.recording)net.cancelNote();
+        if(page.equals("Camera")){shutter=0;zoom=1;filter=0;frame=null;CameraUI.leave(this);}
+        motion.begin(this,name,reverse);
+        remember();
+        sharePosition=false;page=name;input="";scroll=limit=0;select=false;transition=System.currentTimeMillis();dragging=false;ready=false;
+        if(game()){
+            games.open(page);
+            games.current.best=Math.max(games.current.best,number("best."+page,0));
+            games.friend=games.current instanceof Games.Versus v&&v.remote()?v.peer:"";
+        }
+        if(page.equals("Thread")){input="chat."+peer;net.read(peer);}
+        if(page.equals("Search"))input="search";
+        if(AssistantUI.family(page))assistant.enter(this,page);
+        if(page.equals("Google"))input="google.query";
+        if(page.equals("YouTube"))input="youtube.query";
+        if(page.equals("Music"))music.enter();
+        if(page.equals("New Contact"))input="username";
+        if(page.equals("Keypad")){inputs.remove("digits");input="digits";}
+    }
+    void open(String name){openAs(name,peer);}
+    void openAs(String name,String address){
+        if(!page.equals(name)){
+            if(stack.size()>=24)stack.removeLast();
+            stack.push(new Route(page,peer));peer=address;go(name);
+        }else if(!peer.equals(address)){
+            if(net.recording)net.cancelNote();
+            peer=address;select=false;scroll=limit=0;ready=false;
+            if(name.equals("Thread")){input="chat."+peer;net.read(peer);}
+        }
+    }
+    void back(){
+        if(page.equals("Lock"))return;
+        Route route=stack.pollFirst();
+        if(route==null){home();return;}
+        peer=route.peer();reverse=true;try{go(route.name());}finally{reverse=false;}
+    }
+    void home(){stack.clear();go("Home");}
+    void lock(){home();go("Lock");}
+    void thread(String name){openAs("Thread",name);}
+    void wake(){wake=System.currentTimeMillis();}
+    String get(String key){return inputs.getOrDefault(key,"");}
+    void clearTokenOnEdit(){
+        if(input.equals("host")||input.equals("port")||input.equals("pin"))inputs.remove("token");
+    }
+    void type(String add){
+        if(input.isEmpty()||net.incoming||alarm)return;
+        if(page.equals("Google")&&input.equals("google.web")){google.text(add);return;}
+        if(page.equals("YouTube")&&input.equals("youtube.web")){youtube.text(add);return;}
+        clearTokenOnEdit();
+        if(input.equals("digits"))add=add.replaceAll("[^0-9]","");
+        String value=(select?"":get(input))+add.replaceAll("\\p{Cntrl}","");
+        select=false;
+        int max=input.equals("assistant.query")?700:input.equals("assistant.port")?5:input.equals("notes.title")?80:input.equals("notes.body")?1200:input.startsWith("chat.")?480:input.equals("digits")?7:input.equals("username")||input.equals("guest")?16:input.equals("port")?5:180;
+        if(value.length()>max)value=value.substring(0,max);
+        inputs.put(input,value);if(input.startsWith("chat."))net.typing(peer);else if(input.equals("search")||input.equals("assistant.command"))scroll=0;
+    }
+    void key(int key,boolean ctrl,String paste){
+        if(net.incoming||alarm)return;
+        if(page.equals("Google")&&input.equals("google.web")){google.key(key,ctrl,paste);return;}
+        if(page.equals("YouTube")&&input.equals("youtube.web")){youtube.key(key,ctrl,paste);return;}
+        if(key==258){if(!page.equals("Lock")){if(page.equals("Recent"))back();else open("Recent");}return;}
+        if(game()){games.key(key);return;}
+        if(key==257&&page.equals("Lock")){home();return;}
+        if(key==32&&page.equals("Camera")){take();return;}
+        if(key==32&&page.equals("Music")){music.toggle();return;}
+        if(key==32&&page.equals("Video")){videoPlayer.toggle();return;}
+        if(input.isEmpty())return;
+        if(ctrl&&key==65)select=true;
+        else if(ctrl&&key==86)type(paste);
+        else if(key==259){clearTokenOnEdit();
+            String v=get(input);
+            inputs.put(input,select||v.isEmpty()?"":v.substring(0,v.offsetByCodePoints(v.length(),-1)));select=false;
+        }else if(key==257){
+            switch(page){
+                case "Thread" -> send();
+                case "Google" -> google.search(this);
+                case "YouTube" -> youtube.search(this);
+                case "Assistant" -> assistant.submit(this);
+                case "Assistant Models" -> {if(input.equals("assistant.port"))assistant.detect(this);else if(assistant.applyPort(this)&&!get("assistant.model").isBlank())assistant.choose(this,get("assistant.model").strip());}
+                case "Edit Note" -> notesUI.enter(this);
+                case "New Album" -> photoAlbums.create(this);
+                case "Hidden Gate","Hide Gate","Change Password" -> {if(input.equals("hidden.pass")&&(!photoAlbums.vault.configured()||page.equals("Change Password")))input="hidden.confirm";else photoAlbums.submit(this);}
+                case "Network" -> connect();
+                case "New Contact" -> request();
+                case "Keypad" -> callNumber(false);
+                default -> input="";
+            }
+        }
+    }
+    void click(int x,int y,int button){
+        if(!ready||(!net.incoming&&!alarm&&motion.running(System.currentTimeMillis()-transition)&&System.currentTimeMillis()-transition<112))return;
+        if(button==1&&!game()){if(!net.incoming&&!alarm)back();return;}
+        for(int i=hits.size()-1;i>=0;i--){
+            Hit z=hits.get(i);
+            if(z.box().contains(x,y)){ready=false;z.action().run();return;}
+        }
+        if(page.equals("Maps")&&!net.incoming&&!alarm&&maps.click(this,x,y))return;
+        if(page.equals("YouTube")&&!net.incoming&&!alarm&&youtube.click(this,x,y))return;
+        if(page.equals("Google")&&!net.incoming&&!alarm&&google.click(this,x,y))return;
+        if(game()&&!net.incoming&&!alarm){dragging=true;games.click(x,y,button);}
+        else if(page.equals("Lock")&&!net.incoming&&!alarm)home();
+    }
+    void drag(int x,int y){if(game()&&dragging&&!net.incoming&&!alarm)games.drag(x,y);}
+    void release(int x,int y){if(dragging&&game()&&!net.incoming&&!alarm)games.release(x,y);dragging=false;}
+    void scroll(double n){if(page.equals("Home")&&!net.incoming&&!alarm){int pages=Math.max(1,((int)Arrays.stream(APPS).filter(this::installed).count()+19)/20);if(n!=0)homePage=Math.clamp(homePage+(n<0?1:-1),0,pages-1);return;}if(page.equals("YouTube")&&!net.incoming&&!alarm){youtube.scroll(n);return;}if(page.equals("Google")&&!net.incoming&&!alarm){google.scroll(n);return;}scroll=Math.clamp(scroll+(int)(n*(page.equals("Thread")?42:-42)),0,limit);}
+    BufferedImage wall(){String name=album.get("wall",WALLS[0]);return name.equals("Custom")?(album.custom==null?art(WALLS[0]):album.custom):art(name);}
+    String clock(){return LocalTime.now().format(SHORT);}
+    static String duration(long t){long s=Math.max(t,0)/1000;return "%02d:%02d".formatted(s/60,s%60);}
+    int unread(String p){return (int)net.messages(p).stream().filter(m->m.from().equals(p)&&!m.read()).count();}
+    int unread(){return net.contacts.stream().mapToInt(this::unread).sum();}
+    BufferedImage render(){
+        now=System.currentTimeMillis();boolean wide=wide();
+        BufferedImage screen=wide?landscape:portrait;
+        start(screen,album.yes("dark"),density);hits.clear();ready=true;
+        rect(0,0,w,h,0,paper);
+        boolean glass=Set.of("Lock","Home","Search","Recent").contains(page);
+        if(glass){handset.background(this);if(!page.equals("Home"))tint(0,0,w,h,0,BLACK,page.equals("Lock")?41:132);}
+        if(game())games.draw(g,w,h,now/1000.0);
+        else switch(page){
+            case "Lock" -> lockscreen();
+            case "Home" -> launcher();
+            case "Search" -> search();
+            case "Recent" -> recents();
+            case "Settings" -> settings();
+            case "Wallpaper" -> wallpaper();
+            case "Network" -> network();
+            case "Wi-Fi" -> networkUI.draw(this);
+            case "Display" -> quality.draw(this);
+            case "Keypad" -> keypad();
+            case "Clock" -> clockApp();
+            case "App Store" -> store();
+            case "Google" -> google.draw(this);
+            case "YouTube" -> youtube.draw(this);
+            case "Assistant","Assistant Models","Assistant Import","Assistant Setup","Assistant Bundles","Assistant Commands","Assistant Context","Assistant Sources","Assistant Clear" -> assistant.draw(this);
+            case "Maps" -> maps.draw(this);
+            case "Snap" -> snap.draw(this);
+            case "Notes","Edit Note" -> notesUI.draw(this);
+            case "Weather" -> weatherUI.draw(this);
+            case "Music" -> music.draw(this);
+            case "Camera" -> camera();
+            case "Webcam" -> webcam();
+            case "Library","Attach" -> gallery();
+            case "Albums" -> photoAlbums.albumIndex(this);
+            case "New Album" -> photoAlbums.newAlbum(this);
+            case "Photo Albums" -> photoAlbums.membership(this);
+            case "Photo Album","Hidden" -> photoAlbums.grid(this);
+            case "Hidden Gate","Hide Gate","Change Password" -> photoAlbums.gateDraw(this);
+            case "Hidden Photo" -> photoAlbums.hiddenPhoto(this);
+            case "Delete Photo","Delete Hidden Photo" -> photoAlbums.confirmDelete(this);
+            case "Videos" -> videos();
+            case "Video" -> videoPlayer.draw(this);
+            case "Photo" -> view();
+            case "Contacts","Messages","FaceTime","Phone","Invite","Share","Blocked" -> contacts();
+            case "Contact" -> contact();
+            case "New Contact" -> add();
+            case "Thread" -> chat();
+            case "Play","Invitation" -> challenge();
+            case "Call" -> call();
+        }
+        boolean black=Set.of("Camera","Call","Photo","Video").contains(page);
+        if(!game()&&!page.equals("Camera"))status(glass||black?WHITE:ink);
+        else if(net.active){tint(w/2-38,h-39,76,18,9,0x008b4b,205);mid(duration(now-net.callSince),w/2,h-30,-12,WHITE);hit(w/2-38,h-40,76,20,()->open("Call"));}
+        rect(w/2-60,h-10,120,5,3,glass||game()||black?WHITE:ink);
+        hit(w/2-82,h-20,164,20,()->{if(page.equals("Home"))open("Recent");else home();});
+        if(banner()||page.equals("Lock")&&unread()>0){
+            int x=(w-340)/2,y=page.equals("Lock")?237:29;
+            if(!net.incoming&&!alarm&&now<noteUntil&&!page.equals("Lock"))
+                y-=(int)(100*(1-Math.min(Motion.ease((now-noticeStart)/220.0),Motion.ease((noteUntil-now)/190.0))));
+            if(net.incoming||alarm){hits.clear();tint(0,0,w,h,0,BLACK,91);}
+            notification(x,y);
+        }
+        int dim=(int)Math.max(0,200-(now-wake)*.69);
+        if(dim>0)tint(0,0,w,h,0,BLACK,dim);
+        g.dispose();
+        return handset.present(this,screen,wide);
+    }
+    void status(int c){handset.status(this,c);}
+    boolean banner(){return net.incoming||alarm||now<noteUntil;}
+    BufferedImage hud(){
+        start(alert,true,density);g.setComposite(AlphaComposite.Clear);g.fillRect(0,0,w,h);g.setComposite(AlphaComposite.SrcOver);
+        int size=hits.size();if(net.incoming){
+            tint(10,3,340,64,18,WHITE,245);person(net.caller,42,35,21);
+            text(fit(net.caller,251,-16),75,22,-16,BLACK);
+            text(fit((net.video?"FaceTime":"Phone")+"  ·  "+hudHint,259,13),75,46,13,0x474853);
+        }else if(banner())notification(10,3);else {tint(66,6,228,57,24,BLACK,225);mid((net.mic?"Mic on  ·  ":"Mic off  ·  ")+(net.active?duration(now-net.callSince):"Calling…"),180,34,-17,WHITE);}hits.subList(size,hits.size()).clear();g.dispose();return alert;
+    }
+    void notification(int x,int y){
+        boolean inc=net.incoming;
+        String a=inc?net.caller:alarm?"Timer":now>=noteUntil?"Messages":sender.isEmpty()?"Pocket":sender;
+        String b=inc?(net.video?"FaceTime Video":"Incoming call"):alarm?"Time’s up":now>=noteUntil?unread()+" unread messages":note;
+        tint(x,y,340,64,19,0x16181f,239);
+        if(inc)person(a,x+34,y+32,21);else icon(alarm?"Clock":target.equals("Contacts")?"Contacts":"Messages",x+34,y+32,39);
+        text(fit(a,inc?151:240,-16),x+64,y+21,-16,WHITE);text(fit(b,inc?151:alarm?149:258,14),x+64,y+43,14,0xdadce3);
+        if(inc){
+            dot(x+243,y+32,21,RED);CallUI.glyph(g,"end",x+243,y+32,WHITE);
+            hit(x+218,y+7,50,50,()->net.answer(false));
+            dot(x+301,y+32,21,GREEN);CallUI.glyph(g,net.video?"video":"answer",x+301,y+32,WHITE);
+            hit(x+275,y+7,53,50,()->{net.answer(true);open("Call");});
+        }else if(alarm)button("Stop",x+247,y+12,79,40,RED,()->alarm=false);
+        else hit(x,y,340,64,()->{
+            if(now>=noteUntil)open("Messages");
+            else if(target.equals("Thread"))thread(sender);else if(!target.isEmpty())open(target);
+            noteUntil=0;
+        });
+    }
+    void lockscreen(){
+        g.setColor(Color.WHITE);g.setStroke(new BasicStroke(3));g.drawRoundRect(174,47,12,17,12,12);
+        rect(170,55,20,15,3,WHITE);handset.label(this,LocalDate.now().format(DATE),180,96,298,18);
+        handset.label(this,clock(),180,155,302,80);
+        for(int i=0;i<2;i++){
+            int x=i==0?51:309;tint(x-27,541,54,54,27,BLACK,134);
+            icon(i==0?"Phone":"Camera",x,568,32);String name=i==0?"Phone":"Camera";hit(x-30,538,60,60,()->open(name));
+        }
+        mid("Click to unlock",180,608,-13,WHITE);
+    }
+    boolean installed(String name){return !album.get("hide."+name,(name.equals("8 Block Pool")||name.equals("Stone Paper Scissors")||OPTIONAL_APPS.contains(name))?"true":"false").equals("true");}
+    void app(String name,int x,int y,boolean dock){
+        tint(x-30,y-29,60,60,13,BLACK,28);
+        icon(name,x,y,60);
+        if(!dock){
+            String s=name.equals("Stone Paper Scissors")?"RPS":name;
+            handset.label(this,s,x,y+41,79,12);
+        }
+        int badge=name.equals("Messages")?unread():name.equals("Contacts")?net.requests.size():name.equals("Snap")?net.snapOffers().size():0;
+        if(badge>0){dot(x+26,y-26,12,RED);mid(""+Math.min(99,badge),x+26,y-26,-12,WHITE);}
+        hit(x-36,y-34,72,dock?68:84,()->open(name));
+    }
+    void launcher(){
+        List<String> apps=Arrays.stream(APPS).filter(this::installed).toList();
+        int pages=Math.max(1,(apps.size()+19)/20);homePage=Math.clamp(homePage,0,pages-1);
+        for(int j=homePage*20;j<Math.min(apps.size(),homePage*20+20);j++){int i=j%20;app(apps.get(j),55+(i%4)*83,97+(i/4)*85,false);}
+        int i=0;
+        if(pages>1){
+            if(homePage>0){tint(68,503,45,30,15,BLACK,115);mid("<",90,518,-20,WHITE);hit(60,495,61,44,()->homePage--);}
+            if(homePage<pages-1){tint(248,503,45,30,15,BLACK,115);mid(">",270,518,-20,WHITE);hit(240,495,61,44,()->homePage++);}
+        }
+        tint(140,506,80,25,13,WHITE,72);
+        g.setColor(Color.WHITE);g.drawOval(153,513,8,8);g.drawLine(160,520,164,524);handset.label(this,"Search",190,519,46,12);
+        hit(133,499,94,36,()->open("Search"));
+        handset.dock(this);
+        for(i=0;i<4;i++)app(DOCK[i],60+80*i,580,true);
+    }
+    void search(){
+        field("search","Search apps",18,48,324);
+        int y=105-scroll;List<String> apps=new ArrayList<>(Arrays.asList(APPS));apps.addAll(Arrays.asList(DOCK));
+        for(String name:apps)if(installed(name)&&name.toLowerCase(Locale.ROOT).contains(get("search").toLowerCase(Locale.ROOT))){
+            if(y>=103&&y<565){tint(18,y,324,52,14,BLACK,148);icon(name,48,y+26,38);text(name,81,y+26,-16,WHITE);hit(18,y,324,52,()->open(name));}
+            y+=57;
+        }
+        limit=Math.max(0,y+scroll-600);scroll=Math.min(limit,scroll);
+    }
+    void recents(){
+        mid("Recently opened",180,67,-20,WHITE);
+        if(recent.isEmpty())mid("Open an app to see it here",180,285,16,WHITE);
+        int i=0;
+        for(var item:recent.entrySet()){
+            String name=item.getKey();int x=25+160*(i%2),y=120+(i++/2)*254-scroll;
+            if(y<82||y>409)continue;
+            icon(name,x+11,y-18,23);text(fit(name,93,-13),x+28,y-17,-13,WHITE);mid("×",x+137,y-18,-18,WHITE);
+            rect(x,y,142,213,11,BLACK);cover(item.getValue(),x+4,y+4,134,205,8);
+            hit(x,y,142,213,()->{back();open(name);});hit(x+122,y-33,30,30,()->{recent.remove(name);scroll=0;});
+        }
+        limit=Math.max(0,((i+1)/2-2)*254);
+    }
+    void title(String s){
+        rect(0,28,w,60,0,paper);
+        text("‹ Back",15,54,-16,accent);mid(s,180,54,-19,ink);hit(0,29,82,54,this::back);
+    }
+    void row(int y,String name,String value,Runnable action){
+        rect(15,y,330,46,13,tile);text(name,31,y+23,16,ink);
+        right(fit(value,Math.max(40,257-width(name,16)),15),312,y+23,15,sub);
+        right("›",332,y+22,-22,sub);hit(15,y,330,46,action);
+    }
+    void toggle(int y,String name,String key){
+        boolean b=album.yes(key);rect(15,y,330,46,13,tile);text(name,31,y+23,16,ink);
+        rect(284,y+10,45,26,13,b?GREEN:0x9797a0);dot(b?316:297,y+23,11,WHITE);hit(15,y,330,46,()->album.set(key,!b));
+    }
+    void field(String key,String hint,int x,int y,int wi){
+        boolean active=key.equals(input);
+        rect(x,y,wi,42,13,active?BLUE:line);rect(x+2,y+2,wi-4,38,11,tile);
+        String v=get(key);if(key.equals("token")||key.startsWith("hidden."))v="•".repeat(v.length());
+        if(active&&select&&!v.isEmpty())tint(x+10,y+7,wi-20,28,2,BLUE,65);
+        while(width(v,16)>wi-36&&v.length()>0)v=v.substring(v.offsetByCodePoints(0,1));
+        boolean empty=v.isEmpty();text(empty?hint:v,x+14,y+21,16,empty?sub:ink);
+        if(active&&now%1050<620)rect(x+14+width(v,16),y+10,2,22,0,BLUE);
+        hit(x,y,wi,42,()->{input=key;select=false;});
+    }
+    void settings(){settingsUI.draw(this);}
+    void wallpaper(){
+        title("Wallpaper & case");
+        for(int i=0;i<3;i++){
+            String name=WALLS[i];int x=15+i*112;boolean on=album.get("wall",WALLS[0]).equals(name);
+            rect(x,95,105,184,15,on?BLUE:line);cover(art(name),x+3,98,99,178,12);mid(name,x+52,298,-13,on?accent:ink);
+            hit(x,95,105,210,()->album.set("wall",name));
+        }
+        text("Case color",19,344,-17,ink);
+        for(int i=0;i<CASES.length;i++){
+            int rgb=CASES[i],x=42+i*55;if(rgb==caseRgb)dot(x,391,24,ink);dot(x,391,21,paper);dot(x,391,19,rgb);
+            hit(x-23,365,46,52,()->{caseRgb=rgb;album.set("case",rgb);});
+        }
+        row(444,"Use a photo","Library",()->open("Library"));
+        row(495,"Load wallpaper.png","",()->{album.reload();if(album.custom!=null)album.set("wall","Custom");else info("Place wallpaper.png in the phone folder");});
+        row(546,"Open phone folder","",openFolder);
+    }
+    void network(){
+        title("Phone network");
+        text("Connect as "+net.me,19,103,-19,ink);
+        text("Use the same relay as your friends.",19,132,15,sub);
+        text("Relay host and port",20,171,14,sub);
+        field("host","Host name",16,190,236);field("port","Port",258,190,86);
+        text("Personal token  ·  kept in memory",20,263,14,sub);
+        field("token","Paste with Ctrl + V",16,281,328);
+        text("Optional SHA-256 certificate fingerprint",20,353,14,sub);
+        field("pin","Use system trust by default",16,372,328);
+        String state=net.status;
+        int cut=Math.min(41,state.length());
+        mid(state.substring(0,cut),180,448,-14,net.online?GREEN:sub);
+        if(cut<state.length())mid(fit(state.substring(cut),315,14),180,470,14,sub);
+        button("Connect",21,502,152,43,BLUE,this::connect);
+        button("Disconnect",186,502,152,43,0x747480,()->{networkUI.disconnect(this);inputs.remove("token");});
+        trustedWarning(568);
+        mid("Remote connections require TLS.",180,603,13,sub);
+    }
+    void connect(){
+        try{
+            int port=Integer.parseInt(get("port"));
+            if(port<1||port>65535)throw new NumberFormatException();
+            for(String k:List.of("host","port","pin"))album.set(k,get(k).strip());
+            String token=get("token");networkUI.disconnect(this);
+            input="";net.connect(get("host"),port,token,get("pin"));
+        }catch(NumberFormatException e){info("Enter a port from 1 to 65535");}
+    }
+    void clockApp(){
+        title("Clock");mid(clock(),180,136,-58,ink);mid(LocalDate.now().format(DATE),180,181,16,sub);
+        text("Stopwatch",22,236,-20,ink);
+        long t=stopPast+(stopStart==0?0:now-stopStart);
+        mid(duration(t)+".%02d".formatted(t%1000/10),180,290,49,ink);
+        button("Reset",45,339,114,43,0x737883,()->{stopStart=stopPast=0;});
+        button(stopStart==0?"Start":"Stop",201,339,114,43,stopStart==0?GREEN:RED,()->{if(stopStart==0)stopStart=now;else{stopPast+=now-stopStart;stopStart=0;}});
+        text("Timer",22,435,-20,ink);
+        mid(timerEnd==0?"00:00":duration(timerEnd-now+999),180,485,46,ink);
+        if(timerEnd!=0)button("Cancel",100,545,160,43,RED,()->timerEnd=0);
+        else for(int i=0;i<3;i++){int m=new int[]{1,5,15}[i];button(m+" min",20+i*110,545,100,43,BLUE,()->timerEnd=now+m*60000);}
+    }
+    void store(){
+        title("App Store");text("Apps & Games",19,107,-25,ink);
+        int y=134-scroll;
+        List<String> catalog=new ArrayList<>();catalog.add("Google");catalog.add(Games.TITLES[0]);catalog.add(Games.TITLES[1]);catalog.addAll(OPTIONAL_APPS.subList(1,OPTIONAL_APPS.size()));catalog.addAll(Arrays.asList(Games.TITLES).subList(2,Games.TITLES.length));
+        for(String name:catalog){
+            if(y>=125&&y<567){
+                boolean has=installed(name);
+                rect(14,y,332,58,13,tile);icon(name,47,y+29,45);text(fit(name,161,-14),80,y+29,-14,ink);
+                button(has?"OPEN":"GET",250,y+13,62,32,BLUE,()->{if(has)open(name);else{album.set("hide."+name,false);info(name+" installed");}});
+                if(has){mid("−",329,y+29,-20,RED);hit(313,y+5,32,48,()->{album.set("hide."+name,true);recent.remove(name);});}
+            }
+            y+=62;
+        }
+        limit=Math.max(0,y+scroll-600);scroll=Math.min(limit,scroll);
+    }
+    void camera(){CameraUI.draw(this);}
+    void take(){if(shutter!=0)shutter=0;else if(delay==0)snap();else shutter=now+delay*1000;}
+    void snap(){
+        if(directPreview){requestPhoto=true;return;}
+        saveShot();
+    }
+    void saveShot(){
+        requestPhoto=false;now=System.currentTimeMillis();
+        if(frame==null){info("Camera not ready");return;}
+        BufferedImage result=CameraUI.shot(this);if(result==null)return;
+        album.save(result,false);flash=now+115;ping(3);
+    }
+    void sharing(){
+        rect(15,81,330,42,12,tile);
+        text("Include current XYZ",31,102,16,ink);
+        rect(284,89,45,26,13,sharePosition?GREEN:0x9797a0);
+        dot(sharePosition?316:297,102,11,WHITE);
+        hit(15,81,330,42,()->sharePosition=!sharePosition);
+    }
+    boolean sendPhoto(String to,BufferedImage pic){
+        if(!net.online){info("Connect to send photos");return false;}
+        if(pic==null||!net.contacts.contains(to)){info("Choose a contact");return false;}
+        String coords=sharePosition?location.get():"";
+        net.photo(to,pic,coords);sharePosition=false;return true;
+    }
+    void gallery(){
+        boolean attach=page.equals("Attach");
+        title(attach?"Choose a photo":"Library");
+        if(attach)sharing();
+        int columns=attach?4:Math.clamp(number("gallery.columns",3),3,5);
+        if(!attach){
+            button("Videos",92,69,82,17,BLUE,()->open("Videos"));
+            button("Albums",182,69,82,17,BLUE,()->open("Albums"));
+            for(int n=3;n<=5;n++){
+                int cx=267+(n-3)*33,col=n;
+                dot(cx,54,15,columns==n?BLUE:line);
+                mid(""+n,cx,54,-14,columns==n?WHITE:ink);
+                hit(cx-16,34,32,40,()->{scroll=0;album.set("gallery.columns",col);});
+            }
+        }
+        if(album.pics.isEmpty()){
+            mid("No photos yet",180,265,-22,ink);button("Open camera",94,311,172,42,BLUE,()->open("Camera"));
+        }
+        int top=attach?132:87,step=344/columns,size=step-4;
+        Shape before=g.getClip();g.clipRect(0,top,360,614-top);
+        int i=0;
+        for(BufferedImage b:album.pics){
+            int x=10+i%columns*step,y=top+(i++/columns)*step-scroll;
+            if(y+size<top||y>=614)continue;
+            cover(b,x,y,size,size,5);
+            int y0=Math.max(top,y),y1=Math.min(614,y+size);
+            hit(x,y0,size,y1-y0,()->{if(attach){if(sendPhoto(peer,b)){back();scroll=0;}}else {photo=b;photoOrigin="";open("Photo");}});
+        }
+        g.setClip(before);
+        limit=Math.max(0,((i+columns-1)/columns)*step-(614-top));
+        scroll=Math.min(scroll,limit);
+    }
+    void videos(){
+        title("Videos");
+        button("Open folder",205,69,143,17,BLUE,openVideos);
+        var files=recorder.clips();
+        if(files.isEmpty()){
+            mid("No videos yet",180,265,-22,ink);
+            button("Open camera",94,311,172,42,BLUE,()->open("Camera"));
+        }
+        int top=91,step=57;
+        Shape before=g.getClip();g.clipRect(0,top,360,614-top);
+        for(int n=0;n<files.size();n++){
+            Path file=files.get(n);int y=top+n*step-scroll;
+            if(y+46<top||y>=614)continue;
+            String name=file.getFileName().toString();
+            row(y,"Video "+(n+1),name.startsWith("Pocket-")?name.substring(7,Math.min(name.length(),22)):fit(name,150,15),()->{open("Video");videoPlayer.open(file);});
+        }
+        g.setClip(before);limit=Math.max(0,files.size()*step-(614-top));scroll=Math.min(limit,scroll);
+    }
+    void view(){
+        rect(0,0,w,h,0,BLACK);text("‹ Back",13,49,-16,WHITE);hit(0,29,85,44,this::back);
+        if(photo!=null){
+            double s=Math.min(360.0/photo.getWidth(),466.0/photo.getHeight());
+            int a=(int)(s*photo.getWidth()),b=(int)(s*photo.getHeight());g.drawImage(photo,(360-a)/2,70+(466-b)/2,a,b,null);
+            button("Share",10,557,98,44,BLUE,()->open("Share"));
+            button("Wallpaper",116,557,128,44,0x525665,()->{album.save(photo,true);album.set("wall","Custom");home();});
+            if(!photoOrigin.isEmpty())button("Save",252,557,98,44,GREEN,()->{album.save(photo,false);photoOrigin="";info("Saved to Library");});
+            else if(album.pathOf(photo)!=null){
+                button("Albums",252,557,98,44,0x525665,()->open("Photo Albums"));
+                button("Delete",259,31,91,37,RED,()->photoAlbums.requestDelete(this,false));
+            }
+        }
+    }
+    void request(){
+        String name=get("username").strip();
+        if(!Wire.name(name)||name.equalsIgnoreCase(net.me)){info("Enter a different Minecraft username");return;}
+        net.request(name);inputs.remove("username");back();
+    }
+    void trustedWarning(int y){
+        mid("Only add trusted friends.",180,y,-14,RED);
+        mid("Adding strangers could expose your IP address.",180,y+18,13,sub);
+    }
+    void add(){
+        title("New Contact");text("Minecraft username",20,133,-19,ink);
+        field("username","Username",17,163,326);button("Send request",17,232,326,45,BLUE,this::request);
+        trustedWarning(291);
+        mid("Names match the relay account exactly.",180,338,14,sub);
+        if(!net.online)row(361,"Wi-Fi & calling","Set up",()->open("Wi-Fi"));
+        else row(361,"Add by Pocket number","Keypad",()->open("Keypad"));
+    }
+    void dial(String name,boolean video){
+        if(calling()){open("Call");return;}
+        if(!net.online||!net.present.contains(name)){info(name+" is offline");return;}
+        net.call(name,video);info("Calling "+name+"…");
+    }
+    static String formatNumber(String digits){
+        if(digits==null||digits.isEmpty())return "";
+        return digits.length()>3?digits.substring(0,3)+"-"+digits.substring(3):digits;
+    }
+    String contactByNumber(){
+        String n=get("digits");
+        for(var entry:net.numbers.entrySet())if(entry.getValue().equals(n)&&net.contacts.contains(entry.getKey()))return entry.getKey();
+        return "";
+    }
+    void callNumber(boolean video){
+        if(!net.online){open("Wi-Fi");return;}
+        String digits=get("digits"),who=contactByNumber();
+        if(!digits.matches("[0-9]{7}")){info("Enter a 7-digit Pocket number");return;}
+        if(digits.equals(net.number)){info("That’s your number");return;}
+        if(who.isEmpty()){info("Send a contact request first");return;}
+        dial(who,video);
+    }
+    void keypad(){
+        title("Keypad");
+        String digits=get("digits"),name=contactByNumber();
+        mid(net.number.isEmpty()?"Connect to a numbered relay":"My number   "+formatNumber(net.number),180,87,14,sub);
+        trustedWarning(106);
+        mid(digits.isEmpty()?"Enter number":formatNumber(digits),180,151,digits.isEmpty()?25:37,digits.isEmpty()?sub:ink);
+        if(!name.isEmpty())mid(name,180,186,-16,accent);
+        else if(digits.length()==7&&!digits.equals(net.number)){
+            mid("Send contact request",180,186,-16,accent);
+            hit(67,167,226,38,()->net.requestNumber(digits));
+        }
+        String[] letters={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","+"};
+        for(int i=0;i<10;i++){
+            String digit=""+((i+1)%10);
+            int x=i==9?180:89+i%3*91,y=244+i/3*74;
+            dot(x,y,32,dark?0x2c2c2e:0xe3e3e8);
+            mid(digit,x,y-(i==0?0:6),28,ink);
+            mid(letters[i],x,y+14,-10,ink);
+            hit(x-35,y-35,70,70,()->{input="digits";type(digit);});
+        }
+        if(!digits.isEmpty()){
+            mid("Delete",273,466,-15,accent);hit(230,438,88,57,()->key(259,false,""));
+        }
+        dot(134,551,32,GREEN);CallUI.glyph(g,"answer",134,551,WHITE);
+        dot(226,551,32,BLUE);CallUI.glyph(g,"video",226,551,WHITE);
+        hit(98,515,72,72,()->callNumber(false));hit(190,515,72,72,()->callNumber(true));
+        mid("Audio",134,600,-13,sub);mid("Video",226,600,-13,sub);
+    }
+    void contacts(){
+        title(page);
+        boolean isBlocked=page.equals("Blocked"),isContacts=page.equals("Contacts"),isChat=page.equals("Messages"),isPhone=page.equals("Phone")||page.equals("FaceTime");
+        if(isContacts||isChat||isPhone){right("+",337,53,-27,accent);hit(287,27,72,54,()->open("New Contact"));}
+        int start=88;
+        if(page.equals("Share")){sharing();start=133;}
+        if(!net.online){row(start,"Wi-Fi & calling","Set up",()->open("Wi-Fi"));start+=55;}
+        else if(isPhone){row(start,"Keypad",formatNumber(net.number),()->open("Keypad"));start+=55;}
+        if(isChat&&!match.isEmpty()){row(start,"Game invite",challenger,()->open("Invitation"));start+=55;}
+        int y=start-scroll;
+        if(isContacts)for(String p:net.requests){
+            if(y>=start&&y<=512){
+                rect(14,y,332,89,12,tile);text(fit(p,146,-15),25,y+26,-15,ink);
+                button("Block",177,y+8,70,36,RED,()->net.block(p,true));button("Accept",253,y+8,86,36,BLUE,()->net.accept(p));
+                trustedWarning(y+60);
+            }y+=95;
+        }
+        if(isPhone)for(Comms.Call c:net.recent){
+            if(c.video()!=page.equals("FaceTime"))continue;
+            if(y>=start&&y<=553){
+                rect(14,y,332,52,12,tile);person(c.peer(),44,y+26,19);
+                text(c.peer(),76,y+17,-15,ink);text(fit(c.state(),171,13),76,y+36,13,sub);
+                right(Instant.ofEpochMilli(c.time()).atZone(ZoneId.systemDefault()).format(SHORT),328,y+26,14,sub);
+                hit(14,y,332,52,()->dial(c.peer(),c.video()));
+            }y+=58;
+        }
+        List<String> list=new ArrayList<>(isBlocked?net.blocked:net.contacts);
+        if(isChat)list.sort(Comparator.comparingLong((String p)->{var m=net.messages(p);return m.isEmpty()?0:m.getLast().time();}).reversed());
+        for(String p:list){
+            if(y>=start&&y<=553){
+                rect(14,y,332,52,12,tile);person(p,44,y+26,19);
+                boolean available=net.online&&net.present.contains(p);
+                if(!isBlocked){dot(57,y+39,8,tile);dot(57,y+39,6,available?GREEN:0x8e8e93);}
+                text(p,76,y+17,-15,ink);
+                var ms=net.messages(p);
+                String label=isBlocked?"Unblock":available?"Online":"Offline";
+                if((isPhone||isContacts)&&net.numbers.containsKey(p))label=formatNumber(net.numbers.get(p))+"  ·  "+label;
+                if(isChat&&!ms.isEmpty()){
+                    var m=ms.getLast();label=m.photo()!=null?"Photo":m.voice()!=null?"Voice message":m.text();
+                }
+                text(fit(label,222,13),76,y+36,13,sub);
+                if(isChat&&unread(p)>0)dot(318,y+26,6,BLUE);else right("›",329,y+26,-19,sub);
+                hit(14,y,332,52,()->{
+                    switch(page){
+                        case "Blocked" -> net.block(p,false);
+                        case "Share" -> {if(sendPhoto(p,photo))thread(p);}
+                        case "Invite" -> {net.invite(p);back();}
+                        case "Contacts" -> openAs("Contact",p);
+                        case "Messages" -> thread(p);
+                        default -> dial(p,page.equals("FaceTime"));
+                    }
+                });
+            }y+=58;
+        }
+        if(y+scroll==start){
+            mid(isBlocked?"Nobody blocked":"No contacts yet",180,270,-20,ink);
+            if(!isBlocked)button("Add contact",100,316,160,42,BLUE,()->open("New Contact"));
+        }
+        limit=Math.max(0,y+scroll-581);scroll=Math.min(limit,scroll);
+    }
+    void contact(){
+        title("Contact");person(peer,180,146,47);mid(peer,180,220,-23,ink);
+        boolean available=net.online&&net.present.contains(peer);
+        dot(132,250,5,available?GREEN:0x8e8e93);mid(available?"Online":"Offline",180,250,-15,available?GREEN:sub);
+        row(291,"Message","",()->thread(peer));row(345,"Call","",()->dial(peer,false));row(399,"FaceTime","",()->dial(peer,true));
+        row(453,"Play together","",()->open("Play"));
+        button("Block contact",83,543,194,43,RED,()->{net.block(peer,true);home();open("Contacts");});
+    }
+    void challenge(){
+        title(page.equals("Play")?"Play together":"Game invite");
+        if(page.equals("Invitation")){
+            if(match.isEmpty()){mid("No pending invitation",180,246,-17,ink);return;}
+            mid(challenger+" invited you",180,176,-19,ink);icon(selectedGame,180,268,90);mid(selectedGame,180,345,-20,ink);
+            button("Join",47,420,125,42,BLUE,()->{if(!net.present.contains(challenger)){info("Player is offline");return;}
+                open(selectedGame);
+                if(games.current instanceof Games.Versus v&&v.remote()){v.leave();v.reset();}
+                games.friend=challenger;games.receive(match);match="";});
+            button("Dismiss",186,420,125,42,0x737381,()->{match="";back();});
+        }else{
+            text("Play with "+peer,22,125,-18,ink);int y=164;
+            for(String game:List.of("Chess","Checkers","Fence Wars","Shipwrecked","8 Block Pool","Stone Paper Scissors")){
+                row(y,game,"Open",()->{if(!net.present.contains(peer)){info("Player is offline");return;}
+                    open(game);
+                    if(games.current instanceof Games.Versus v&&v.remote()&&!peer.equals(v.peer)){
+                        info("Leave your match with "+v.peer+" first");return;
+                    }
+                    games.friend=peer;});y+=60;
+            }
+            mid("Tap Invite on the board to send a request.",180,550,14,sub);
+        }
+    }
+    void send(){
+        String id="chat."+peer;String draft=get(id).strip();
+        if(draft.isEmpty())return;
+        if(!net.online){info("Connect to send your draft");return;}
+        net.send(peer,draft);inputs.remove(id);scroll=0;
+    }
+    void waveform(byte[] samples,int x,int y,int color){
+        int count=samples.length/2;
+        g.setColor(new Color(color));
+        g.fillPolygon(new int[]{x+14,x+14,x+25},new int[]{y+15,y+31,y+23},3);
+        for(int i=0;i<28;i++){
+            int peak=0,begin=i*count/28,stop=(i+1)*count/28;
+            for(int n=begin;n<stop;n+=Math.max(1,(stop-begin)/28)){
+                int pcm=(short)((samples[n*2]&255)|(samples[n*2+1]<<8));
+                peak=Math.max(peak,Math.abs(pcm));
+            }
+            int a=2+(int)(Math.sqrt(peak/32768.0)*13);
+            rect(x+32+3*i,y+23-a,2,2*a,1,color);
+        }
+        right(duration((long)count*1000/16000),x+164,y+23,-13,color);
+    }
+    void chat(){
+        title("");mid(peer,167,49,-16,ink);mid(net.typingNow(peer)?"typing…":net.present.contains(peer)?"Online":"Offline",167,70,12,sub);
+        hit(83,30,149,52,()->open("Contact"));
+        icon("Phone",269,54,32);icon("FaceTime",321,54,32);hit(246,32,46,44,()->dial(peer,false));hit(298,32,46,44,()->dial(peer,true));
+        int y=501+scroll;
+        var ms=net.messages(peer);
+        Shape prev=g.getClip();g.clipRect(0,88,360,420);
+        for(int i=ms.size()-1;i>=0;i--){
+            var m=ms.get(i);boolean mine=m.from().equals(net.me);int color=mine?WHITE:ink;
+            if(i==ms.size()-1){
+                String time=Instant.ofEpochMilli(m.time()).atZone(ZoneId.systemDefault()).format(SHORT);
+                right((mine?(m.read()?"Read  ":"Sent to relay  "):"")+time,338,y-7,12,sub);y-=23;
+            }
+            if(m.photo()!=null||m.voice()!=null){
+                boolean pic=m.photo()!=null;int x=mine?171:15,height=pic?158:47;y-=height;
+                if(pic)cover(m.photo(),x,y,174,height,14);else{rect(x,y,174,height,16,mine?BLUE:tile);waveform(m.voice(),x,y,color);}
+                if(y>=88&&y<506)hit(x,y,174,Math.min(height,506-y),()->{if(pic){photo=m.photo();photoOrigin=peer;open("Photo");}else net.play(m.voice());});
+            }else{
+                List<String> lines=new ArrayList<>();String s=m.text();int wi=0;
+                while(!s.isEmpty()){
+                    int end=Math.min(s.length(),34);while(end>1&&width(s.substring(0,end),16)>225)end--;
+                    if(end<s.length()&&Character.isHighSurrogate(s.charAt(end-1)))end--;
+                    String a=s.substring(0,end);wi=Math.max(wi,width(a,16));lines.add(a);s=s.substring(end);
+                }
+                int height=lines.size()*21+16;y-=height;int x=mine?319-wi:15;
+                if(y<510&&y+height>=88){
+                    rect(x,y,wi+26,height,17,mine?BLUE:tile);
+                    int yy=y+18;for(String a:lines){text(a,x+13,yy,16,color);yy+=21;}
+                    if(y>=88&&y<506)hit(x,y,wi+26,Math.min(height,506-y),()->{inputs.put("chat."+peer,"“"+fit(m.text(),140,16)+"” ");select=false;});
+                }
+            }
+            y-=7;
+        }
+        g.setClip(prev);limit=Math.max(0,scroll-y+91);
+        if(ms.isEmpty())mid("Start a conversation",180,264,16,sub);
+        if(net.typingNow(peer)){rect(14,473,61,28,14,tile);for(int k=0;k<3;k++)dot(30+k*14,487-(int)(2*Math.sin(now*.011-k)),4,sub);}
+        button("Photo",13,517,71,36,0x667486,()->open("Attach"));
+        button(net.recording?"Stop & send":"Voice",90,517,110,36,net.recording?RED:0x667486,()->net.record(!net.recording,peer));
+        button("Play",206,517,62,36,0x667486,()->open("Play"));
+        button("XYZ",274,517,70,36,0x667486,()->{String p=location.get();if(!p.isEmpty())type(" "+p);});
+        field("chat."+peer,"Message",13,566,265);button("Send",284,567,63,40,BLUE,this::send);
+    }
+    void call(){CallUI.draw(this);}
+    @Override public void close(){assistant.onHide();photoAlbums.lock(this);youtube.close();music.close();snap.leave(this);maps.suspend();videoPlayer.close();google.close();recorder.close();networkUI.close();net.close();album.close();}
+}
+

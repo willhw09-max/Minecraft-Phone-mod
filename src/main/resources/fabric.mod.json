@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "pocket",
+  "version": "1.6.3",
+  "name": "Pocket",
+  "description": "An independent, client-side phone for Minecraft with a private relay, camera and arcade.",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.pocket.PocketClient"
+    ]
+  },
+  "mixins": [
+    "pocket.mixins.json"
+  ],
+  "icon": "assets/pocket/art/phone.png",
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": ">=0.170.0"
+  }
+}
