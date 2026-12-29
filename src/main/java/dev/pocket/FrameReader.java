@@ -52,6 +52,18 @@ final class FrameReader implements AutoCloseable {
         }
     }
 
+    // Retain the last immutable sampling plan, never pixel data. In-flight requests retain
+    // their own plan when a lens, window or density change replaces the cached entry.
+    private Region plan;
+    private int width,height,lens,density;
+    Region samplingPlan(int w,int h,int zoom,int scale){
+        if(plan==null||w!=width||h!=height||lens!=zoom||density!=scale){
+            plan=Region.plan(w,h,zoom,scale);
+            width=w;height=h;lens=zoom;density=scale;
+        }
+        return plan;
+    }
+
     /** The view covers the exact crop rounded out to texels. Input rows start at the bottom. */
     record Region(int x,int y,int width,int height,int[] columns,int[] rows){
         static Region plan(int w,int h,int zoom,int scale){
@@ -137,7 +149,7 @@ final class FrameReader implements AutoCloseable {
             try{
                 var texture=target.getColorTexture();
                 if(texture==null||texture.getFormat()!=GpuFormat.RGBA8_UNORM)return false;
-                Region region=Region.plan(texture.getWidth(0),texture.getHeight(0),zoom,scale);
+                Region region=samplingPlan(texture.getWidth(0),texture.getHeight(0),zoom,scale);
                 GpuDevice device=RenderSystem.getDevice();
                 slot.allocate(device,region.bytes());
                 gpu=true;
@@ -188,6 +200,7 @@ final class FrameReader implements AutoCloseable {
 
     /** Idle buffers can be dropped immediately. In-flight requests retire when their fences signal. */
     @Override public void close(){
+        plan=null;
         useVanilla=false;lastSource=null;
         for(Slot slot:slots){
             if(slot.active!=null)slot.retire=true;

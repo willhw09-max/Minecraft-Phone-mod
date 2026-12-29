@@ -97,17 +97,65 @@ public final class GameTest {
         guest.click(380,73,0);expect(b.moves==0,"Early move");
         host.click(380,73,0);expect(a.shots[1][0]==b.shots[0][0]&&a.turn==-1&&b.turn==-1,"Shot receipt");
         guest.click(380,73,0);expect(b.shots[1][0]==a.shots[0][0]&&a.turn==1&&b.turn==1,"Return shot");
+        guest.click(471,309,0);
+        expect(a.signal.equals("Nice!"),"Quick reaction from waiting player");
+        guest.click(600,309,0);
+        expect(a.signal.equals("Nice!"),"Reaction cooldown");
+        host.key(262);host.key(264);host.key(257);
+        expect(a.aim==11&&b.last==11&&b.ready(),"Keyboard targeting and firing");
+        guest.key(80);advance(guest,31);
+        expect(b.moves==1,"Pause freezes turn clock");
+        guest.key(80);advance(guest,30.1);
+        expect(b.moves==1&&b.clock==0&&b.ready()&&!a.ready(),"Timer never sends a move without input");
+        guest.key(262);guest.key(257);
+        expect(b.moves==2&&b.aim==1&&a.last==1&&a.ready(),"Player can still fire after timer");
         host.open("8 Block Pool");host.click(527,20,0);
         Games.Pool p=(Games.Pool)host.current,q=(Games.Pool)guest.current;
-        host.click(180,180,0);host.release(67,179);
+        host.click(180,180,0);host.release(161,179);
         expect(p.moving&&q.moving&&q.strokes==1,"Shot relayed");
         advance(guest,9);expect(q.turn==-1&&!q.moving,"Guest turn");
-        guest.click(230,180,0);guest.release(18,225);
+        expect(q.hand,"Miss gives ball in hand");
+        guest.click(230,180,0);guest.click(592,319,0);guest.click(230,180,0);guest.release(18,225);
         expect(p.queuedTurn==2,"Queued shot on slow device");
+        host.receive("CUE:"+p.match+":2:500:500");
+        expect(p.queuedX==18&&p.queuedY==225,"Queued shot cannot be replaced by a duplicate");
         for(int i=0;i<600;i++)host.tick(1d/30);
         advance(guest,10);
         expect(p.strokes==2&&p.strokes==q.strokes&&p.turn==q.turn,"Pool turn sync");
         expect(Arrays.equals(p.x,q.x)&&Arrays.equals(p.y,q.y)&&Arrays.equals(p.on,q.on),"Pool deterministic simulation");
+    }
+    static void replays(){
+        for(int id:new int[]{0,1,5,8,9,10}){
+            Games host=new Games(),guest=new Games();
+            host.friend="Blue";guest.friend="Red";host.publish=guest::receive;guest.publish=host::receive;
+            host.open(Games.TITLES[id]);Games.Versus a=(Games.Versus)host.current;
+            a.invite();Games.Versus b=(Games.Versus)guest.current;
+            String first=a.match;
+            host.receive("REPLAY:"+first+":early");expect(a.theirReplay.isEmpty(),"No rematch while playing");
+            a.finish("Win",true);b.finish("Loss",false);
+            host.receive("REPLAY:"+first+":!!!");expect(a.theirReplay.isEmpty(),"Invalid replay token");
+            host.click(a.w/2,a.h/2+36,0);
+            expect(a.done&&b.done&&!b.theirReplay.isEmpty()&&b.myReplay.isEmpty(),"Consent required");
+            String token=a.myReplay;host.key(257);expect(a.myReplay.equals(token),"No duplicate offer");
+            guest.key(257);
+            expect(!a.done&&!b.done&&a.remote()&&a.match.equals(b.match)&&!a.match.equals(first),"Fresh rematch ID");
+            expect(a.local==-1&&b.local==1&&b.ready()&&!a.ready(),"Swap starting sides");
+            if(a instanceof Games.Harbor left&&b instanceof Games.Harbor right)
+                expect(Arrays.equals(left.fleet[1],right.fleet[0]),"Rematch board order");
+            host.receive("QUIT:"+first);guest.receive("REPLAY:"+first+":abc");
+            expect(a.remote()&&b.remote()&&b.theirReplay.isEmpty(),"Old match ignored");
+            a.finish("Loss",false);b.finish("Win",true);
+            var cross=new java.util.ArrayList<String>();
+            host.publish=cross::add;guest.publish=cross::add;
+            host.key(32);guest.key(32);
+            expect(a.done&&b.done&&cross.size()==2,"Messages crossed in flight");
+            guest.receive(cross.get(0));host.receive(cross.get(1));
+            expect(!a.done&&!b.done&&a.match.equals(b.match)&&a.local==1,"Simultaneous rematch");
+            host.publish=guest::receive;guest.publish=host::receive;
+            a.finish("Loss",false);b.finish("Win",true);
+            guest.key(257);host.click(a.w/2-80,a.h/2+39,0);
+            expect(!a.remote()&&!b.remote()&&b.done&&b.result.equals("Win"),"Declining preserves other result");
+        }
     }
     static void handsPeers(){
         Games host=new Games(),guest=new Games();
@@ -127,8 +175,11 @@ public final class GameTest {
         expect(a.score==2&&b.other==2&&a.rounds==b.rounds,"Round two result");
         host.click(180,475,0);guest.click(180,475,0);advance(host,.55);advance(guest,.55);
         expect(a.score==2&&b.other==2&&!b.done,"Draw counted as a point");
-        guest.click(30,475,0);host.click(180,475,0);advance(host,.55);advance(guest,.55);
+        guest.click(30,475,0);host.click(180,475,0);advance(host,.55);host.key(257);
+        expect(!b.done&&!b.theirReplay.isEmpty(),"Slow hand reveal retains rematch request");
+        advance(guest,.55);
         expect(a.done&&b.done&&a.score==3&&b.other==3,"Three points did not win");
+        guest.key(257);expect(!a.done&&!b.done&&a.score==0&&b.other==0,"Hand rematch reset");
     }
     static void chess(Games g){
         g.open("Chess");Games.Chess c=(Games.Chess)g.current;
@@ -267,17 +318,55 @@ public final class GameTest {
         }
         expect(h.done&&h.theirs==0,"Naval win");
         g.open("8 Block Pool");Games.Pool p=(Games.Pool)g.current;
+        expect(Math.abs(p.guide(1,0)-198)<1e-6,"First-ball aiming contact");
+        expect(Math.abs(p.guide(-1,0)-131.5)<1e-6,"Cushion aiming contact");
         g.click(186,180,0);g.drag(50,180);g.release(50,180);advance(g,8);
         expect(!p.moving&&p.strokes==1&&p.x[1]!=401,"Break shot");
         p.reset();p.x[8]=48;p.y[8]=70;p.moving=true;advance(g,.1);
         expect(p.done&&p.result.contains("early"),"Early eight");
     }
+    static void expanded(){
+        Games a=new Games(),b=new Games();a.friend="Taylor";b.friend="Alex";a.publish=b::receive;b.publish=a::receive;
+        for(int id:new int[]{4,6}){
+            a.open(Games.TITLES[id]);a.click(230,20,0);
+            Games.Race x=(Games.Race)a.current,y=(Games.Race)b.current;
+            a.key(32);b.key(32);advance(a,2.1);advance(b,2.1);
+            expect(x.started&&y.started,"Ready handshake");
+            advance(a,4);advance(b,4);expect(x.done&&y.done&&x.score==y.theirScore,"Race settlement");
+            a.key(257);b.key(257);expect(!x.armed&&!y.armed&&!x.done&&!y.done,"Race rematch");
+        }
+        a.open("Pixel Paddle");a.click(230,20,0);
+        Games.Paddle p=(Games.Paddle)a.current,q=(Games.Paddle)b.current;
+        for(int i=0;i<5;i++){
+            b.click(120,330,0);advance(b,.16);a.click(180,330,0);
+            expect(p.playing&&p.bot==120,"Remote paddle");
+            advance(a,2);advance(b,.1);
+            expect(p.cpu==i+1&&q.score==p.cpu,"Host and guest score");
+        }
+        expect(p.done&&q.done,"Paddle finish");
+        a.open("Chess");Games.Chess c=(Games.Chess)a.current;a.click(213,525,0);
+        c.commit(52,36,false);c.darkTime=.01;advance(a,.02);expect(c.done&&c.history.size()==1,"CPU timeout");
+        a.click(180,355,0);a.click(180,568,0);
+        Games.Chess d=(Games.Chess)b.current;
+        for(Games.Chess game:new Games.Chess[]{c,d}){
+            Arrays.fill(game.cells,0);game.cells[4]=-6;game.cells[60]=6;game.cells[8]=1;
+        }
+        tapBoard(a,c,8);tapBoard(a,c,0);expect(c.pending==0,"Promotion menu");
+        a.click(130,312,0);expect(c.cells[0]==4&&d.cells[0]==4,"Peer underpromotion");
+        a.open("Fence Wars");Games.Fences f=(Games.Fences)a.current;a.click(203,525,0);
+        for(int i=0;i<112;i++)f.commit(i,i,false);
+        expect(f.done&&f.light+f.dark==49,"Large grid");
+        a.open("Craftle");Games.Craft k=(Games.Craft)a.current;k.finish("Solved",true);k.reset();k.finish("Again",true);
+        expect(a.stat("craftStreak")==1&&a.stat("craftGames")==1,"Daily counted once");
+        a.open("Stone Paper Scissors");a.click(100,78,0);a.click(180,570,0);
+        expect(((Games.Hands)b.current).goal==5,"Custom target");
+    }
     public static void main(String[] args)throws Exception{
         Games g=new Games();g.rnd.setSeed(100);
         render(g,args.length>0?args[0]:null);
-        wide(g);arcade(g);chess(g);boardRules(g);
-        match(5);match(9);match(10);widePeers();handsPeers();checkersPeerChain();craftVariants();
+        expanded();wide(g);arcade(g);chess(g);boardRules(g);
+        match(5);match(9);match(10);widePeers();handsPeers();replays();checkersPeerChain();craftVariants();
         runner(args.length>1?args[1]:null);
-        System.out.println("11 games rendered. Rules, input, lifecycle and six peer matches passed.");
+        System.out.println("11 games rendered. Rules, input, lifecycle and nine peer matches passed.");
     }
 }

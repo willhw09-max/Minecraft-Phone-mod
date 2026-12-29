@@ -45,7 +45,13 @@ final class SettingsUI {
                 route("blocked","Blocked contacts",""+p.net.blocked.size(),"privacy people blacklist",0x8e8e93,()->p.open("Blocked"))
             )),
             new Group("DEVICE",List.of(
-                route("lock","Lock phone","","lock screen sleep",0x2787ed,p::lock)
+                route("lock","Lock phone","","lock screen sleep",0x2787ed,p::lock),
+                route("bell","Notifications","","previews alerts messages lock screen",0xff3b30,()->p.open("Notifications")),
+                route("lock","Lock Screen","","time clock date shortcuts colors",0x6557d7,()->p.open("Lock Screen")),
+                route("bell","Notification Center","","unread clear inbox activity alerts",0x4853da,()->p.open("Notification Center")),
+                route("wall","Home & appearance","","folders move wallpaper widgets shortcuts",0x2778ff,()->p.open("Appearance")),
+                route("lock","Passcode","","pin screen lock",0x24a770,()->p.open("Passcode")),
+                route("display","Performance","","battery refresh fps diagnostics",0x904db5,()->p.open("Performance"))
             ))
         );
     }

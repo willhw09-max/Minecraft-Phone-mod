@@ -76,6 +76,50 @@ public class WebViewInteractionTest {
             if(browser.worker.isAlive())throw new AssertionError("isolated form browser worker did not stop");
         }
     }
+    static int motion(GoogleView.Browser browser,long millis)throws Exception{
+        long until=System.nanoTime()+millis*1_000_000L;
+        int changes=0,last=0;
+        while(System.nanoTime()<until){
+            BufferedImage image=browser.frame();
+            if(image!=null){
+                int color=image.getRGB(image.getWidth()/2,image.getHeight()/2);
+                if(color!=last){changes++;last=color;}
+            }
+            Thread.sleep(3);
+        }
+        return changes;
+    }
+    static void stream(Path dir)throws Exception{
+        Path animated=dir.resolve("moving.html"),next=dir.resolve("blue.html");
+        Files.writeString(animated,"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+            +"<body><script>let i=0;function paint(){document.body.style.background='rgb('+(i++%210+35)+',10,10)';"
+            +"requestAnimationFrame(paint)}paint()</script>");
+        Files.writeString(next,"<!doctype html><body style='background:blue'>Blue</body>");
+        var b=new GoogleView.Browser("YouTube",40);
+        try{
+            b.search(animated.toUri());await(()->b.frame()!=null,"first animation frame");
+            int hd=motion(b,2000);b.toggleDetail();
+            await(()->!b.highDetail(),"select Fast");
+            int fast=motion(b,2000);b.toggleDetail();
+            await(()->b.highDetail()&&b.sourceWidth==720,"restore HD");
+            System.out.println("Two seconds of synthetic local animation, HD "+hd+" changes, Fast "+fast+" changes");
+            if(hd<5||fast<5)throw new AssertionError("stalled motion");
+            b.search(animated.toUri());b.search(next.toUri());
+            await(()->{var f=b.frame();return f!=null&&(f.getRGB(100,400)&255)>235&&(f.getRGB(100,400)>>16&255)<30;},"latest navigation paints");
+            Thread.sleep(150);if((b.frame().getRGB(100,400)&255)<230)throw new AssertionError("stale frame");
+            Files.writeString(next,"<!doctype html><body style='background:lime'>Green</body>");
+            b.reload();
+            await(()->{var f=b.frame();return f!=null&&((f.getRGB(100,400)>>8)&255)>230;},"reload paints updated page");
+            b.back();await(()->animatedRed(b),"back restores earlier document");
+            b.search(dir.resolve("missing-file.html").toUri());
+            await(()->b.failed()&&b.frame()==null,"navigation failure clears stale image");
+            if(b.status().contains(dir.toString()))throw new AssertionError("private file path in error");
+        }finally{b.close();b.worker.join(18000);if(b.worker.isAlive())throw new AssertionError("stream still alive");}
+    }
+    static boolean animatedRed(GoogleView.Browser b){
+        var f=b.frame();if(f==null)return false;
+        int pixel=f.getRGB(f.getWidth()/2,f.getHeight()/2);return ((pixel>>16)&255)>30&&(pixel&255)<35;
+    }
     public static void main(String[] args)throws Exception{
         if(!java.util.Arrays.asList(args).contains("--fixture")){
             System.out.println("WebViewInteractionTest: local Chromium fixture optional (--fixture)");
@@ -84,7 +128,7 @@ public class WebViewInteractionTest {
         if(GoogleView.findBrowser()==null){System.out.println("WebViewInteractionTest: Chromium missing, skipped");return;}
         Path dir=Files.createTempDirectory("pocket-web-viewport-");
         try{
-            one(dir,false,false);one(dir,true,true);form(dir,false);form(dir,true);
+            one(dir,false,false);one(dir,true,true);form(dir,false);form(dir,true);stream(dir);
             System.out.println("WebViewInteractionTest: both real Phone click paths passed");
         }finally{
             try(var walk=Files.walk(dir)){for(Path p:walk.sorted(java.util.Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}

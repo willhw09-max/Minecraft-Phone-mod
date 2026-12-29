@@ -12,27 +12,33 @@ final class Motion {
     private int anchorX,anchorY;
     private long duration;
     private static double smooth(double t){return t*t*(3-2*t);}
+    // Cubic deceleration with a soft start keeps the first icon frame from jumping.
+    private static double launchEase(double t){
+        t=Math.clamp(t,0,1);
+        return t*t*(6+t*(-8+3*t));
+    }
     static double ease(double t){return 1-Math.pow(1-Math.clamp(t,0,1),3);}
     private static boolean privateScreen(String name){
         if(AssistantUI.family(name))return true;
-        return switch(name){case "Camera","Webcam","Network","Call","Photo","Thread","Library","Attach","Photo Album","Photo Albums","Hidden Gate","Hide Gate","Hidden","Hidden Photo","Change Password","Snap","YouTube","Google"->true;default->false;};
+        return switch(name){case "Lock","Notification Center","Passcode","Circle","Find My","AirDrop","Voice Memos","Files","Emoji","Game Center","Control Center","Camera","Webcam","Network","Wi-Fi","Call","Invite","People","Photo","Thread","Library","Attach","Photo Album","Photo Albums","Hidden Gate","Hide Gate","Hidden","Hidden Photo","Delete Hidden Photo","Delete Photo","Photo Share","Nearby Toss","Change Password","Snap","YouTube","Google"->true;default->false;};
     }
     void begin(Phone p,String next,boolean back){
         from=p.page;to=next;backwards=back;wasWide=p.wide();
         boolean launch=from.equals("Home"),close=next.equals("Home");
         duration=from.equals("Lock")&&close?315:close||launch?245:200;
-        if(privateScreen(from)||p.net.incoming){
+        if(!from.equals(p.paintedPage)||privateScreen(from)||next.equals("Lock")||next.equals("Passcode")||p.net.incoming){
             old=null;duration=145;return;
         }
         Point a=anchor(p,launch?next:from);
         anchorX=a.x;anchorY=a.y;
         BufferedImage b=wasWide?p.landscape:p.portrait;
+        if(b==null){old=null;return;}
         if(old==null||old.getWidth()!=b.getWidth()||old.getHeight()!=b.getHeight())old=Display.canvas(b.getWidth(),b.getHeight());
         Graphics2D g=old.createGraphics();g.drawImage(b,0,0,null);g.dispose();
     }
     private Point anchor(Phone p,String name){
         int i=0;
-        for(String s:Phone.APPS)if(p.installed(s)){
+        for(String s:p.shell.apps(p)){
             if(s.equals(name))return new Point(55+(i%4)*83,97+((i%20)/4)*85);i++;
         }
         i=0;
@@ -45,7 +51,10 @@ final class Motion {
         double a=60+(w-60)*t,b=60+(h-60)*t,r=27*(1-t);
         Graphics2D c=(Graphics2D)q.create();
         c.clip(new RoundRectangle2D.Double(x,y,a,b,r,r));
-        c.drawImage(image,(int)x,(int)y,(int)Math.ceil(a),(int)Math.ceil(b),null);
+        // Keep the app's proportions throughout the icon-to-display expansion.
+        double scale=Math.max(a/image.getWidth(),b/image.getHeight());
+        c.translate(x+(a-image.getWidth()*scale)*.5,y+(b-image.getHeight()*scale)*.5);
+        c.scale(scale,scale);c.drawImage(image,0,0,null);
         c.dispose();
     }
     void draw(Phone p,Graphics2D q,BufferedImage image){
@@ -56,9 +65,10 @@ final class Motion {
         q.clipRect(0,0,w,h);
         q.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         if(old==null||wasWide!=p.wide()){
-            int d=(int)((1-u)*24);
+            double scale=.92+.08*u;
             q.setColor(Color.BLACK);q.fillRect(0,0,w,h);
-            q.drawImage(image,d,d,w-2*d,h-2*d,null);
+            q.translate((1-scale)*w*.5,(1-scale)*h*.5);q.scale(scale,scale);
+            q.drawImage(image,0,0,w,h,null);
         }else if(from.equals("Lock")&&to.equals("Home")){
             q.drawImage(old,0,(int)(-55*smooth(t)),w,h,null);
             q.setColor(new Color(0,0,0,(int)(115*Math.sin(Math.PI*t))));
@@ -68,11 +78,11 @@ final class Motion {
         }else if(from.equals("Home")){
             q.drawImage(old,0,0,w,h,null);
             q.setColor(new Color(0,0,0,(int)(95*u)));q.fillRect(0,0,w,h);
-            card(q,image,u,w,h);
+            card(q,image,launchEase(t),w,h);
         }else if(to.equals("Home")){
             q.drawImage(image,0,0,w,h,null);
             q.setComposite(AlphaComposite.SrcOver.derive(1-t*t));
-            card(q,old,1-u,w,h);
+            card(q,old,1-launchEase(t),w,h);
         }else if(to.equals("Recent")||to.equals("Attach")||to.equals("Share")||to.equals("Search")){
             q.drawImage(old,0,0,w,h,null);
             q.drawImage(image,0,(int)(h*(1-u)),w,h,null);

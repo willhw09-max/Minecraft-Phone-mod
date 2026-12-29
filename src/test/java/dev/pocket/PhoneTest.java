@@ -112,12 +112,13 @@ public final class PhoneTest {
             Thread.sleep(180);check(b.net.frames.isEmpty(),"stale frames dropped across camera restart");
             a.net.frame(Display.art("Night Watch"));waitFor("frame",()->b.net.frames.containsKey("Alex"));
             tap(a,180,461,"Call");waitFor("frame clear",()->b.net.frames.isEmpty());
+            if(Webcam.available()){
             tap(a,292,52,"Webcam");
             check(a.webcamCall.isEmpty(),"opening webcam screen does not capture");
             tap(a,155,525,"Webcam");
             check(a.webcamValid()&&!a.net.camera,"private preview handoff");
             var sample=java.nio.ByteBuffer.wrap(new byte[]{-1,0,0,-1,0,0,0,0,0,-1,0,-1,0,0,0,0});
-            BufferedImage converted=Webcam.copy(sample,1,2,8);
+            BufferedImage converted=(BufferedImage)Webcam.class.getDeclaredMethod("copy",java.nio.ByteBuffer.class,int.class,int.class,int.class).invoke(null,sample,1,2,8);
             check(converted.getRGB(0,0)==0xffff0000&&converted.getRGB(0,1)==0xff00ff00,"webcam channels and pitch");
             a.webcamFrame(Display.art("Night Watch"));Thread.sleep(150);
             check(b.net.frames.isEmpty()&&a.webcamPreview!=null,"preview stays local");
@@ -126,6 +127,9 @@ public final class PhoneTest {
             tap(a,177,630,"Home");check(!a.video()&&a.webcamPreview==null,"webcam cleared on leaving call screen");
             waitFor("remote webcam clear",()->b.net.frames.isEmpty());
             tap(a,36,13,"Call");
+            }else{
+                a.openCallWebcam();check(a.page.equals("Call")&&a.webcamCall.isEmpty(),"no webcam on this platform");
+            }
             a.net.mic=true;a.net.camera(true);a.away(1);
             check(!a.net.mic&&!a.net.camera&&a.net.active,"world transfer keeps call and mutes devices");
             tap(a,180,545,"Home");waitFor("end",()->!b.net.active);

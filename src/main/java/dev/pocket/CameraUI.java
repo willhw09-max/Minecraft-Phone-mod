@@ -19,15 +19,22 @@ final class CameraUI {
     private static final String[] FILTER={"Original","Mono","Warm"};
     private static final WeakHashMap<Phone,State> states=new WeakHashMap<>();
     private static final class State {
+        int pose,depth=1;
+        boolean options,live,consent;
+        long sampled;
+        BufferedImage old;
+        double magnify;
+        VideoRecorder.Speed speed=VideoRecorder.Speed.NORMAL;
+        final ArrayDeque<BufferedImage> motion=new ArrayDeque<>();
         int mode=2,ratio,score,hunt,fxKey;
         boolean grid=true,fill,night,grain,help;
-        long move,flip,feedback,hintEnd,sample,press;
+        long move,flip,feedback,hintEnd,sample,press,lens;
         double oldPosition;
         String hint="",report="";
         BufferedImage input,result;
         final ArrayDeque<BufferedImage> sequence=new ArrayDeque<>();
         void clear(){
-            input=result=null;sequence.clear();sample=feedback=0;help=false;
+            input=result=old=null;sequence.clear();motion.clear();sampled=0;options=consent=false;sample=feedback=0;help=false;
         }
         double position(long now){
             double t=Math.clamp((now-move)/220.0,0,1);
@@ -38,16 +45,18 @@ final class CameraUI {
     private static State state(Phone p){return states.computeIfAbsent(p,k->new State());}
     static void leave(Phone p){
         State s=states.get(p);
-        if(s!=null){s.clear();s.hintEnd=s.flip=s.press=0;}
+        if(s!=null){s.clear();s.live=false;s.hintEnd=s.flip=s.press=s.lens=0;}
         p.recorder.stop();
+        if(p.zoom==0)p.zoom=1;
         p.shutter=0;p.directPreview=p.requestPhoto=false;
     }
     private static void mode(Phone p,State s,int id){
         boolean front=id==3;
         p.requestPhoto=false;
         s.oldPosition=s.position(p.now);s.move=p.now;
+        BufferedImage old=front!=p.selfie?image(p,s):null;
         if(front!=p.selfie){p.selfie=front;p.frame=null;s.flip=p.now;}
-        s.clear();s.mode=id;p.shutter=s.hintEnd=0;
+        s.clear();s.old=old;s.magnify=1;s.mode=id;p.shutter=s.hintEnd=0;
         if(id==0)s.hint(p,"Take 3 frames, moving right");
         if(id==1)s.hint(p,"Three moments in one photo");
         if(id==4)s.hint(p,"Soft edges · keep subject centered");
@@ -56,19 +65,21 @@ final class CameraUI {
     private static void flip(Phone p,State s){mode(p,s,p.selfie?2:3);}
     private static void scale(Phone p,State s,int zoom){
         if(p.zoom==zoom)return;
-        p.zoom=zoom;p.frame=null;
-        if(s.mode==1)s.sequence.clear();
-        s.hint(p,zoom+"× zoom");
+        s.old=image(p,s);s.magnify=(zoom==0?.5:zoom)/(p.zoom==0?.5:p.zoom);s.motion.clear();
+        p.zoom=zoom;p.frame=null;p.requestPhoto=false;s.lens=p.now;
+        s.input=s.result=null;
+        if(s.mode==1||s.mode==0)s.sequence.clear();
+        s.hint(p,zoom==0?"0.5× ultrawide":zoom+"× zoom");
     }
     static boolean nativeColor(Phone p){
         var s=state(p);
-        return p.filter==0&&!s.fill&&!s.night&&!s.grain&&s.mode!=4;
+        return !s.options&&p.filter==0&&!s.fill&&!s.night&&!s.grain&&s.mode!=4;
     }
     static int width(Phone p){return state(p).ratio==2?270:360;}
     static int height(Phone p){return state(p).ratio==1?360:HEIGHT;}
     static boolean moving(Phone p,long ms){
         var s=state(p);
-        return ms-p.flash<50||ms-s.flip<320||ms-s.press<260||ms-s.move<260||
+        return ms-p.flash<50||s.old!=null&&ms-Math.max(s.lens,s.flip)<280||ms-s.flip<320||ms-s.press<260||ms-s.move<260||ms-s.lens<230||
             s.feedback>ms&&s.feedback-ms>1480;
     }
     static void draw(Phone p){
@@ -95,6 +106,19 @@ final class CameraUI {
                 g.setComposite(old);p.tint(x+w/5,y,1,h,0,GOLD,210);
             }
         }else if(!p.directPreview)p.mid("Waiting for game view…",180,319,14,0xcccccc);
+        if(s.old!=null){
+            double t=Math.clamp((p.now-Math.max(s.lens,s.flip))/265.,0,1);
+            if(t>=1)s.old=null;
+            else{
+                double ease=t*t*(3-2*t);
+                double factor=1+(Math.min(3,s.magnify)-1)*ease;
+                int dw=(int)(w*factor),dh=(int)(h*factor);
+                Shape clip=g.getClip();Composite alpha=g.getComposite();
+                g.clipRect(x,y,w,h);g.setComposite(AlphaComposite.SrcOver.derive((float)(1-ease)));
+                g.drawImage(s.old,x+(w-dw)/2,y+(h-dh)/2,dw,dh,null);
+                g.setClip(clip);g.setComposite(alpha);
+            }
+        }
         if(s.grid){
             for(int i=1;i<=2;i++){
                 p.tint(x+w*i/3,y,1,h,0,WHITE,67);
@@ -115,13 +139,15 @@ final class CameraUI {
             String tip=s.mode==0?(s.sequence.isEmpty()?"Start on the left":"Align the left edge"):"Photo strip";
             pill(p,457,tip+"   "+s.sequence.size()+"/3");
         }
-        p.tint(125,482,110,36,18,0x08090a,127);
-        for(int z=1;z<=3;z++){
-            int zoom=z,cx=180+(z-2)*35;
+        p.tint(102,480,156,40,20,0x08090a,155);
+        for(int z=0;z<=3;z++){
+            int zoom=z,cx=122+z*38;
             boolean on=p.zoom==z;
-            p.tint(cx-(on?15:13),500-(on?15:13),on?30:26,on?30:26,15,0x0d0d0e,on?217:133);
-            p.mid(z+(on?"×":""),cx,499,-12,on?GOLD:WHITE);
-            p.hit(cx-17,480,35,42,()->scale(p,s,zoom));
+            double pulse=Math.sin(Math.PI*Math.clamp((p.now-s.lens)/210.,0,1));
+            int r=on?16+(int)Math.round(2*pulse):13;
+            p.tint(cx-r,500-r,2*r,2*r,r,0x0d0d0e,on?225:133);
+            p.mid((z==0?"0.5":""+z)+(on?"×":""),cx,499,z==0?-11:-12,on?GOLD:WHITE);
+            p.hit(cx-19,479,38,43,()->scale(p,s,zoom));
         }
         toolbar(p,s);
         double center=s.position(p.now);
@@ -140,7 +166,7 @@ final class CameraUI {
         p.hit(144,552,72,61,p::take);
         p.dot(259,578,15,0x363638);spark(p,257,579,7,p.filter==0?WHITE:GOLD);spark(p,264,573,3,WHITE);
         p.hit(236,552,45,59,()->{
-            p.filter=(p.filter+1)%3;p.frame=null;
+            p.filter=(p.filter+1)%3;p.frame=null;s.motion.clear();
             if(s.mode==1)s.sequence.clear();
             s.hint(p,FILTER[p.filter]);
         });
@@ -152,22 +178,68 @@ final class CameraUI {
         g.drawArc(308,575,8,8,25,235);g.fillPolygon(new int[]{313,316,317},new int[]{577,574,578},3);
         g.setTransform(initial);g.setStroke(new BasicStroke(1));
         p.hit(282,552,65,61,()->flip(p,s));
+        if(!p.recorder.active()){
+            p.tint(8,59,92,22,11,0,190);p.mid(s.live?"LIVE  •  More":"Options",54,70,-11,s.live?GOLD:WHITE);
+            p.hit(2,52,105,37,()->s.options=true);
+        }
+        if(s.options)options(p,s);
     }
-    // One button works for rear and selfie video, without capturing the phone UI or microphone.
+    static int pose(Phone p){return p==null||!"Camera".equals(p.page)?0:state(p).pose;}
+    static int previewRate(Phone p){return state(p).live?24:6;}
+    static void observe(Phone p,long time){
+        State s=state(p);
+        if(!s.live||s.mode<2||s.mode>4||p.recorder.active()||p.frame==null||time-s.sampled<76_000_000L)return;
+        if(time-s.sampled>350_000_000L)s.motion.clear();
+        s.sampled=time;s.motion.addLast(resized(image(p,s),width(p)/2,height(p)/2));
+        while(s.motion.size()>18)s.motion.removeFirst();
+    }
+    private static void options(Phone p,State s){
+        p.hits.clear();p.tint(0,0,360,640,0,0,92);p.rect(13,92,334,425,24,0x18181b);
+        p.mid(s.consent?"Record microphone?":"Camera options",180,124,-19,WHITE);
+        if(s.consent){
+            p.mid("Records nearby voices into this video.",180,198,15,WHITE);
+            p.mid("Ask everyone nearby first.",180,230,15,GOLD);
+            p.mid("Stops when you leave Camera or lose focus.",180,262,13,WHITE);
+            p.button("Record once with mic",37,331,286,44,RED,()->{
+                s.consent=s.options=false;
+                if(p.calling()||p.net.recording||p.net.mic||p.recorder.busy()){p.info("Camera or mic busy");return;}
+                start(p,s,true);
+            });
+            p.button("Cancel",37,391,286,44,0x39393c,()->s.consent=false);
+            return;
+        }
+        p.mid("Video speed",180,161,14,0xbabac0);
+        for(var speed:VideoRecorder.Speed.values()){
+            String label=switch(speed){case NORMAL->"Normal";case SLOW->"Slow ½×";case LAPSE->"Lapse 6×";};
+            p.button(label,24+speed.ordinal()*105,179,101,37,s.speed==speed?BLUE:0x38383b,()->s.speed=speed);
+        }
+        p.button("Record with mic…",26,229,308,38,0x38383b,()->{s.speed=VideoRecorder.Speed.NORMAL;s.consent=true;});
+        p.button("Live Photo   "+(s.live?"On":"Off"),26,278,308,37,s.live?BLUE:0x38383b,()->{
+            s.live=!s.live;s.motion.clear();
+        });
+        p.mid("Last 4 this session · Keep clip in Photos",180,332,13,0xccccce);
+        p.button("Selfie pose   "+new String[]{"Classic","Wave","Reach"}[s.pose],26,352,308,38,0x38383b,()->s.pose=(s.pose+1)%3);
+        p.button("Portrait blur   "+new String[]{"Light","Soft","Deep"}[s.depth],26,400,308,38,0x38383b,()->{s.depth=(s.depth+1)%3;s.input=null;});
+        p.button("Done",26,460,308,39,BLUE,()->s.options=false);
+    }
     private static void recordingControl(Phone p){
         boolean running=p.recorder.active();
         p.tint(260,59,93,22,11,0x08090a,210);
-        p.dot(270,70,4,running?RED:0xff525c);
+        p.dot(270,70,4,running?RED:0xff525c);if(p.recorder.withMic())p.mid("MIC",283,70,-9,GOLD);
         p.mid(running?String.format(java.util.Locale.ROOT,"%02d:%02d",p.recorder.elapsed(System.nanoTime())/60,p.recorder.elapsed(System.nanoTime())%60):
-            p.recorder.busy()?"Saving":"REC 60",311,70,-10,running?RED:WHITE);
+            p.recorder.busy()?"Saving":"REC "+state(p).speed.label,311,70,-10,running?RED:WHITE);
         p.hit(254,53,106,33,()->toggleRecording(p));
     }
     static void toggleRecording(Phone p){
         if(p.recorder.active()){p.recorder.stop();p.info("Saving video...");return;}
         if(p.recorder.busy()){p.info("Please wait while video saves");return;}
+        start(p,state(p),false);
+    }
+    private static void start(Phone p,State s,boolean audio){
+        s.motion.clear();
         int scale=Math.min(2,p.density);
         p.shutter=0;
-        if(p.recorder.start(width(p)*scale,height(p)*scale,System.nanoTime()))
+        if(p.recorder.start(width(p)*scale,height(p)*scale,System.nanoTime(),s.speed,audio))
             p.info("Recording video");
     }
     static BufferedImage videoFrame(Phone p){return image(p,state(p));}
@@ -275,7 +347,7 @@ final class CameraUI {
                 (Math.clamp(lut[c>>8&255]+d,0,255)<<8)|Math.clamp(lut[c&255]+d,0,255);
         }
         if(s.mode==4){
-            var blurred=resized(out,Math.max(1,w/17),Math.max(1,h/17));
+            int blur=new int[]{9,17,30}[s.depth];var blurred=resized(out,Math.max(1,w/blur),Math.max(1,h/blur));
             Graphics2D g=out.createGraphics();
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             g.scale(w/2.,h/2.);g.translate(1,1);
@@ -315,7 +387,11 @@ final class CameraUI {
             }
             g.dispose();s.sequence.clear();b=composite;
         }
-        s.hunt|=p.selfie?2:p.zoom>1?4:1;
+        if(s.live&&s.mode>=2&&s.mode<=4&&!p.recorder.active()&&s.motion.size()>=2&&System.nanoTime()-s.sampled<400_000_000L){
+            b=resized(b,b.getWidth(),b.getHeight());
+            PhotoEditor.attach(p,b,java.util.List.copyOf(s.motion));
+        }
+        s.hunt|=p.selfie?2:p.zoom>1?4:p.zoom==1?1:0;
         meter(s,b);s.feedback=p.now+1900;s.hintEnd=0;
         return b;
     }

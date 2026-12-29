@@ -41,6 +41,13 @@ public final class Comms implements AutoCloseable {
     private final Map<String,List<Msg>> chats=new ConcurrentHashMap<>();
     private final Map<String,Long> typingUntil=new ConcurrentHashMap<>(),typedAt=new ConcurrentHashMap<>(),readAt=new ConcurrentHashMap<>();
     private volatile Link link;
+    public static final int CALL_CAPACITY=5;
+    public volatile long accountEpoch;
+    volatile boolean dropSupported;
+    volatile long connectionEpoch;
+    private boolean ackSupported;
+    private record LegacyDraft(String text,String nonce){}
+    private final LinkedHashMap<String,LegacyDraft> legacyDrafts=new LinkedHashMap<>();
     private volatile long generation;
     private volatile String posture="0,0";
     private volatile Thread connector;
@@ -50,6 +57,21 @@ public final class Comms implements AutoCloseable {
     private long nextFrame;
     private long cameraGeneration;
     private String pendingDial="";
+    private boolean originated;
+    private int videoStep,videoRecovery;
+    record Retry(String peer,boolean video,long account,long expires){}
+    private Retry retryCall;
+    synchronized Retry reconnectOffer(){
+        Retry r=retryCall;
+        if(r==null)return null;
+        if(r.account()!=accountEpoch||System.nanoTime()>=r.expires()||!callId.isEmpty()||!pendingDial.isEmpty()||blocked.contains(r.peer())){
+            retryCall=null;return null;
+        }
+        return online&&present.contains(r.peer())&&contacts.contains(r.peer())?r:null;
+    }
+    synchronized void redial(Retry requested){
+        if(requested!=null&&reconnectOffer()==requested)call(requested.peer(),requested.video());
+    }
     private volatile long micGeneration,recordGeneration,playGeneration;
     private volatile TargetDataLine micLine,noteLine;
     private final Map<String,Playback> outputs=new ConcurrentHashMap<>();
@@ -63,7 +85,7 @@ public final class Comms implements AutoCloseable {
     }
     public void connect(String host,int port,String token){connect(host,port,token,"");}
     public synchronized void connect(String host,int port,String token,String pin){
-        disconnect();reset();events.clear();
+        disconnect();accountEpoch++;reset();events.clear();
         if(!Wire.name(me)){failure("Use a Minecraft username with 1–16 letters, digits or underscores");return;}
         if(host==null||host.isBlank()||port<1||port>65535){failure("Check the relay host and port");return;}
         if(token==null||token.isBlank()||token.length()>128){failure("Enter the relay token for "+me);return;}
@@ -117,6 +139,9 @@ public final class Comms implements AutoCloseable {
                 if(io!=null)io.close();
                 synchronized(this){
                     if(epoch==generation){
+                        if(retry&&originated&&active&&participants.size()==2&&invited.isEmpty()&&participants.contains(caller)&&contacts.contains(caller)){
+                            retryCall=new Retry(caller,video,accountEpoch,System.nanoTime()+30_000_000_000L);
+                        }
                         online=false;link=null;stopCall();cancelNote();clearPresence();
                         failure(reason+(retry?" · retry in "+wait+"s":""));
                     }
@@ -127,13 +152,13 @@ public final class Comms implements AutoCloseable {
             wait=Math.min(wait*2,30);
         }
     }
-    private void clearPresence(){snapSupported=false;clearSnaps();present.clear();cases.clear();holding.clear();typingUntil.clear();number="";numbers.clear();}
+    private void clearPresence(){connectionEpoch++;dropSupported=false;legacyDrafts.clear();ackSupported=false;snapSupported=false;clearSnaps();present.clear();cases.clear();holding.clear();typingUntil.clear();number="";numbers.clear();}
     private void reset(){
         clearPresence();contacts.clear();requests.clear();blocked.clear();recent.clear();
         chats.clear();retained.clear();retainedBytes=0;typedAt.clear();readAt.clear();
     }
     public synchronized void disconnect(){
-        generation++;online=false;
+        generation++;online=false;retryCall=null;
         Thread run=connector;connector=null;if(run!=null)run.interrupt();
         Link old=link;link=null;
         if(old!=null)old.close();
@@ -157,6 +182,17 @@ public final class Comms implements AutoCloseable {
     }
     public void accept(String peer){sendOp("ACCEPT",peer,"");}
     public void block(String peer,boolean value){sendOp("BLOCK",peer,value?"1":"0");}
+    /** Enqueue one draft for the current connection. Acknowledgement means relay acceptance. */
+    public synchronized boolean sendDraft(String peer,String text,String nonce){
+        if(!online||link==null||!Wire.name(peer)||!contacts.contains(peer)||blocked.contains(peer)
+                ||text==null||text.isBlank()||text.length()>2000||nonce==null||nonce.isBlank()||nonce.length()>96)return false;
+        if(!ackSupported){
+            legacyDrafts.put(peer,new LegacyDraft(text,nonce));
+            if(legacyDrafts.size()>64)legacyDrafts.pollFirstEntry();
+        }
+        emit(new P("TEXT",peer,text,nonce));
+        return true;
+    }
     public void send(String peer,String text){
         if(text==null || text.isBlank())return;
         if(text.length()>2000){event("status","","Message exceeds 2,000 characters");return;}
@@ -181,14 +217,31 @@ public final class Comms implements AutoCloseable {
     public synchronized void call(String peer,boolean withVideo){
         if(!callId.isEmpty())return;
         if(!Wire.name(peer)||peer.equals(me)){event("status","","Enter another player's username");return;}
-        pendingDial=UUID.randomUUID().toString();
+        retryCall=null;pendingDial=UUID.randomUUID().toString();
         emit(new P("CALL",peer,withVideo?"1":"0",pendingDial));
     }
     public void answer(boolean accept){if(incoming)emit(new P("ANSWER","",accept?"1":"0",callId));}
     public void invite(String peer){if(active&&Wire.name(peer))emit(new P("INVITE",peer,"",callId));}
     public synchronized void hangup(){
+        retryCall=null;
         if(!callId.isEmpty())emit(new P("HANG","","",callId));
         stopCall();
+    }
+    volatile java.util.function.Consumer<P> mediaPacket=packet->{};
+    synchronized void stopMedia(String peer,String id,long connection,boolean notifyPeer){
+        if(connection!=connectionEpoch||link==null)return;
+        link.discardMedia(peer,id);
+        if(notifyPeer&&online&&contacts.contains(peer)&&present.contains(peer)&&!blocked.contains(peer))
+            game(peer,"C19:STOP:"+id+":");
+    }
+    synchronized boolean sendMedia(String peer,String id,int offset,byte[] data){
+        if(!dropSupported||!online||!contacts.contains(peer)||!present.contains(peer)||blocked.contains(peer)||data.length>65536)return false;
+        emit(new P("DROP",peer,"",id,offset,data));return true;
+    }
+    public synchronized boolean sendMemo(String peer,byte[] data){
+        if(!online||!contacts.contains(peer)||blocked.contains(peer)||data==null||data.length<2||
+                data.length>600000||data.length%2!=0)return false;
+        emit(new P("VOICE",peer,"","",0,data.clone()));return true;
     }
     public void game(String peer,String payload){
         if(payload!=null&&payload.length()<=4096)sendOp("GAME",peer,payload);
@@ -216,7 +269,11 @@ public final class Comms implements AutoCloseable {
         synchronized(this){
             if(generation!=epoch)return;
             switch(op){
-                case "FEATURES" -> {if(a.isEmpty()&&d.equals("snap1"))snapSupported=true;}
+                case "FEATURES" -> {
+                    if(a.isEmpty()&&d.equals("snap1"))snapSupported=true;
+                    if(a.isEmpty()&&d.equals("ack1"))ackSupported=true;
+                    if(a.isEmpty()&&d.equals("drop1"))dropSupported=true;
+                }
                 case "READY" -> {
                     number=d.matches("[0-9]{7}")?d:"";
                     online=true;status="Connected";if(snapSupported)emit(new P("FEATURES","","snap1"));emit(new P("HOLD","",posture));event("status","",status);
@@ -268,6 +325,12 @@ public final class Comms implements AutoCloseable {
                     if(copy.size()>280)copy.removeFirst();
                     chats.put(peer,List.copyOf(copy));
                     remember(msg);
+                    if(online&&!ackSupported&&from.equals(me)&&op.equals("TEXT")){
+                        var draft=legacyDrafts.get(peer);
+                        if(draft!=null&&draft.text().equals(d)){
+                            event("ack",peer,draft.nonce());legacyDrafts.remove(peer);
+                        }
+                    }
                     if(from.equals(me)&&img!=null&&online)event("status",peer,"Photo sent");
                     if(!from.equals(me)){
                         typingUntil.remove(from);
@@ -282,15 +345,16 @@ public final class Comms implements AutoCloseable {
                     chats.put(a,List.copyOf(changed));
                 }
                 case "TYPE" -> typingUntil.put(a,System.currentTimeMillis()+2400);
+                case "DROP" -> {if(contacts.contains(a)&&!blocked.contains(a)&&p.bytes().length<=65536)mediaPacket.accept(p);}
                 case "GAME" -> event("game",a,d);
                 case "RING" -> {
-                    stopCall();callId=p.id();caller=a;video=d.equals("1");incoming=true;
+                    retryCall=null;stopCall();callId=p.id();caller=a;video=d.equals("1");incoming=true;
                     event("incoming",a,video?"FaceTime Video":"Incoming call");
                 }
                 case "PLACED" -> {
                     // The player can hang up before the first round-trip finishes.
                     if(pendingDial.isEmpty()||!pendingDial.equals(d))emit(new P("HANG","","",p.id()));
-                    else {pendingDial="";callId=p.id();caller=a;}
+                    else {pendingDial="";originated=true;callId=p.id();caller=a;}
                 }
                 case "ROOM" -> {
                     String[] parts=d.split("\\|",-1);if(parts.length!=3)return;
@@ -298,6 +362,7 @@ public final class Comms implements AutoCloseable {
                     boolean priorActive=active;
                     callId=p.id();video=parts[0].equals("1");incoming=false;
                     replaceNames(participants,parts[1]);replaceNames(invited,parts[2]);
+                    if(participants.size()+invited.size()>2)originated=false;
                     if(!participants.contains(me)){stopCall();return;}
                     frames.keySet().removeIf(n->!participants.contains(n));
                     decoders.keySet().retainAll(participants);
@@ -324,6 +389,7 @@ public final class Comms implements AutoCloseable {
                     else if(op.equals("AUDIO")&&p.bytes().length==640&&!failedOutputs.contains(a))
                         outputs.computeIfAbsent(a,Playback::new).offer(p.bytes());
                 }
+                case "ACK" -> {if(Wire.name(a)&&!d.isBlank()&&d.length()<=96)event("ack",a,d);}
                 case "ERR","INFO" -> event("status",a,d);
                 default -> {}
             }
@@ -341,7 +407,7 @@ public final class Comms implements AutoCloseable {
         }
     }
     private void stopCall(){
-        pendingDial="";cameraGeneration++;pendingImage=null;decoders.clear();
+        pendingDial="";originated=false;videoStep=videoRecovery=0;cameraGeneration++;pendingImage=null;decoders.clear();
         active=incoming=outgoing=video=camera=speaker=false;
         mic(false);
         for(String n:List.copyOf(outputs.keySet()))stopPlayback(n);
@@ -371,16 +437,21 @@ public final class Comms implements AutoCloseable {
         for(;;){
             long wait=nextFrame-System.nanoTime();
             if(wait>0){LockSupport.parkNanos(wait);continue;}
-            BufferedImage image;long seq;String id;
+            BufferedImage image;long seq;String id;int step;
             synchronized(this){
                 if(pendingImage==null){encoding=false;return;}
                 image=pendingImage;pendingImage=null;id=callId;seq=cameraGeneration;
-                nextFrame=System.nanoTime()+33_333_333L;
+                step=videoStep;
+                nextFrame=System.nanoTime()+(step==0?33_333_333L:step==1?41_666_667L:55_555_556L);
             }
             try {
-                byte[] jpeg=jpeg(image,432,66_000);
+                long start=System.nanoTime();
+                byte[] jpeg=jpeg(image,432-step*72,66_000-step*15000);
                 synchronized(this){
                     if(active&&camera&&callId.equals(id)&&seq==cameraGeneration){
+                        if((link!=null&&link.frameWaiting())||System.nanoTime()-start>32_000_000L){
+                            videoStep=Math.min(2,step+1);videoRecovery=0;
+                        }else if(++videoRecovery>=45){videoStep=Math.max(0,step-1);videoRecovery=0;}
                         frames.put(me,image);
                         emit(new P("FRAME","","",id,0,jpeg));
                     }

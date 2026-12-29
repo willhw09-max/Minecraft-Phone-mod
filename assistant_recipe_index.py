@@ -9,7 +9,8 @@ import zipfile
 from collections import Counter
 
 ROOT = pathlib.Path(__file__).resolve().parent
-DEST = ROOT / "src/main/resources/assets/pocket/assistant/vanilla-recipes-26.3.tsv"
+VERSION=sys.argv[3] if len(sys.argv)>3 else "26.3"
+DEST = pathlib.Path(sys.argv[2]) if len(sys.argv)>2 else ROOT / "src/main/resources/assets/pocket/assistant/vanilla-recipes-26.3.tsv"
 
 def label(value):
     return value.removeprefix("minecraft:").replace("_", " ")
@@ -116,6 +117,6 @@ with zipfile.ZipFile(sys.argv[1]) as jar:
         except (KeyError,ValueError,TypeError):
             continue
     DEST.parent.mkdir(parents=True,exist_ok=True)
-    DEST.write_text("# Formatted factual recipe guide, derived from the local vanilla Java 26.3 recipe data.\n"+"\n".join(rows)+"\n",encoding="utf-8")
+    DEST.write_text(f"# Formatted factual recipe guide, derived from the local vanilla Java {VERSION} recipe data.\n"+"\n".join(rows)+"\n",encoding="utf-8")
     print(f"Generated {len(rows)} recipe records for {len(set(row.split(chr(9))[0] for row in rows))} distinct outputs.")
 

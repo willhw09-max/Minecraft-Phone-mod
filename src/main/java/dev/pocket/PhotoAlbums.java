@@ -109,7 +109,12 @@ final class PhotoAlbums {
         byte[] k=key.clone();int ticket=epoch;busy=true;String id=path.getFileName().toString();
         album.io.execute(()->{
             String error="";
-            try{vault.hide(path,k);album.pics.remove(photo);album.photoPaths.remove(photo);}
+            try{
+                Album.checkedMedia(album.dir,"photos",path,".png");
+                album.forgetLocation(photo,path);
+                vault.hide(path,k);
+                album.pics.remove(photo);album.photoPaths.remove(photo);
+            }
             catch(Exception e){error="Could not hide photo";}
             finally{Arrays.fill(k,(byte)0);}
             String problem=error;

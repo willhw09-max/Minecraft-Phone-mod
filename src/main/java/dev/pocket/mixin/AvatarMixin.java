@@ -30,6 +30,7 @@ abstract class AvatarMixin {
             at = @At("TAIL"))
     private void pocket$showHandset(Avatar avatar, AvatarRenderState state, float partialTick, CallbackInfo ci) {
         if (!(avatar instanceof Player player) || state.isSpectator) return;
+        dev.pocket.SkinCache.observe(player.getGameProfile().name(),state.skin);
         if (state.isUsingItem && state.useItemHand == InteractionHand.OFF_HAND) return;
         // The virtual handset is the selfie lens; omit it from its own image, not the actual inventory.
         if (PocketClient.selfieActiveFor(avatar.getId())) {

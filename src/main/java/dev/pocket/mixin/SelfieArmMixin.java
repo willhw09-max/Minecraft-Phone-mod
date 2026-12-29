@@ -29,6 +29,11 @@ abstract class SelfieArmMixin {
         boolean left=s.mainArm==HumanoidArm.RIGHT;
         ModelPart arm=left?leftArm:rightArm;
         SelfieGeometry.Arm pose=SelfieGeometry.arm(s.xRot,s.yRot,left);
-        arm.setRotation(pose.pitch(),pose.yaw(),pose.roll());
+        float sign=left?1f:-1f;
+        switch(PocketClient.selfiePose()){
+            case 1 -> arm.setRotation(-2.75f,pose.yaw(),sign*0.62f);
+            case 2 -> arm.setRotation(-1.05f,pose.yaw(),sign*1.18f);
+            default -> arm.setRotation(pose.pitch(),pose.yaw(),pose.roll());
+        }
     }
 }

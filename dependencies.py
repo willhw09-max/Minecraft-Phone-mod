@@ -36,7 +36,7 @@ def main():
     with cf.ThreadPoolExecutor(max_workers=9) as pool:
         futures={pool.submit(get,j):j[0] for j in jobs}
         for f in cf.as_completed(futures):
-            if f.exception():print(futures[f],f.exception(),flush=True)
+            if f.exception():raise RuntimeError('Dependency verification failed for '+futures[f]) from f.exception()
     with zipfile.ZipFile(deps/'fabric-api.jar') as z:
         (deps/'api').mkdir(exist_ok=True)
         for s in z.namelist():

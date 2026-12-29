@@ -74,6 +74,7 @@ final class Handset {
             p.hit(112,1,136,31,()->p.open("Call"));
         }else{
             p.dot(210,17,5,0x10121d);p.dot(210,17,3,0x151f32);p.dot(211,16,1,0x41516d);
+            Alerts.island(p);
         }
         if(mic||video)p.dot(180+r+8,17,3,video?GREEN:0xff9f0a);
         if(!p.page.equals("Lock"))p.mid(p.clock(),50,17,-14,c);

@@ -24,8 +24,8 @@ abstract class SelfieCameraMixin {
     // A modest wide lens fits the face, reaching arm and nearby background even with a narrow gameplay FOV.
     @Inject(method="calculateFov", at=@At("RETURN"), cancellable=true)
     private void pocket$selfieFov(float partialTick, CallbackInfoReturnable<Float> cir){
-        var entity=((Camera)(Object)this).entity();
-        if(entity!=null&&PocketClient.selfieActiveFor(entity.getId()))
-            cir.setReturnValue(SelfieGeometry.fov(cir.getReturnValue()));
+        float vanilla=cir.getReturnValue();
+        float lens=SelfieGeometry.lens((Camera)(Object)this,vanilla);
+        if(lens!=vanilla)cir.setReturnValue(lens);
     }
 }

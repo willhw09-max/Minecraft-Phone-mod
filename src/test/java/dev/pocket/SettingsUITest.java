@@ -26,8 +26,8 @@ public final class SettingsUITest {
             tap(p,90,540,"Settings");check(p.album.yes("quiet"),"do not disturb");
             int ring=p.ring,volume=p.volume;
             tap(p,90,584,"Settings");check(p.ring==(ring+1)%3,"ringtone cycles");
-            p.scroll(-10);draw(p);check(p.scroll==p.limit,"scroll reaches final row");
-            tap(p,90,628-p.scroll,"Settings");check(p.volume==(volume+1)%5,"volume cycles");
+            p.scroll(-100);draw(p);check(p.scroll==p.limit,"scroll reaches final row");
+            p.scroll(4);draw(p);tap(p,90,628-p.scroll,"Settings");check(p.volume==(volume+1)%5,"volume cycles");
             tap(p,90,704-p.scroll,"Blocked");p.back();
             filter(p,"wallpaper");check(p.limit==0,"search filters layout");
             tap(p,90,176,"Wallpaper");p.back();clear(p);

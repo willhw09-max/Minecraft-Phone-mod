@@ -12,7 +12,11 @@ public class YouTubeTest {
         public void search(URI u){requested=u;current=u;}
         public void click(int x,int y){this.x=x;this.y=y;}
         public void scroll(double n){wheel=n;}
-        public BufferedImage frame(){return requested==null?null:image;}
+        boolean dead;
+        int refreshes;
+        public boolean failed(){return dead;}
+        public void reload(){refreshes++;}
+        public BufferedImage frame(){return dead||requested==null?null:image;}
         public String status(){return "";}
         public URI currentUrl(){return current;}
         public void back(){back++;}
@@ -46,13 +50,17 @@ public class YouTubeTest {
             p.scroll(-2);check(fake.wheel==-2,"web view scroll mapping");
             p.type("fixture");p.key(259,false,"");check(fake.typed.equals("fixture")&&fake.key==259,"web field keyboard input");
             tap(p,329,54);check(fake.zoom==1,"zoom in");
+            tap(p,196,54);check(fake.refreshes==1,"reload YouTube page");
             tap(p,46,605);check(fake.back==1,"web view back button");
             final URI[] opened={null};p.openWeb=u->opened[0]=u;
             fake.current=URI.create("https://www.youtube.com/watch?v=fixture");
             tap(p,255,605);check(opened[0].equals(fake.current),"fallback opens current watch URL without fetching it");
             fake.current=URI.create("https://youtube.com.evil.example/watch?v=fixture");
             tap(p,255,605);check(opened[0].equals(fake.requested),"fallback cannot open lookalike URL");
-            tap(p,130,605);check(fake.requested.equals(YouTubeUI.HOME),"homepage button");
+            fake.dead=true;
+            Fake retry=new Fake();p.youtube.factory=()->retry;
+            tap(p,173,372);check(fake.closed&&retry.requested.equals(fake.requested),"retry last YouTube search using new worker");
+            tap(p,130,605);check(retry.requested.equals(YouTubeUI.HOME),"homepage button");
             p.home();check(fake.closed&&p.youtube.view==null,"leaving app closes isolated browser");
             Fake f2=new Fake();p.youtube.factory=()->f2;p.open("YouTube");tap(p,180,375);
             check(f2.requested.equals(YouTubeUI.HOME),"launch real-homepage action");

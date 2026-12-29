@@ -48,6 +48,7 @@ public final class FaceTimeCameraTest {
             p.selfie=true;
             check(p.captureFront()&&CameraRig.desired(p)==front,"photo selfie still uses front geometry");
             p.back();check(p.page.equals("Call")&&!p.net.camera,"return from camera requires deliberate share");
+            if(Webcam.available()){
             tap(p,180,461);tap(p,307,50);
             check(p.page.equals("Webcam")&&p.webcamCall.isEmpty()&&!p.net.camera&&!p.wantsCamera(),"webcam entry stops game share; hardware preview not auto-enabled");
             tap(p,180,526);
@@ -57,6 +58,7 @@ public final class FaceTimeCameraTest {
             check(p.page.equals("Call")&&p.video()&&!p.callGameVideo()&&!p.wantsCamera()&&CameraRig.desired(p)==null,"explicit physical webcam share is independent");
             tap(p,180,461);
             check(!p.video()&&p.webcamCall.isEmpty()&&!p.wantsCamera(),"stop webcam doesn't start game camera");
+            }else{p.openCallWebcam();check(p.page.equals("Call")&&p.webcamCall.isEmpty(),"unsupported physical camera");}
             p.net.callId="call-two";p.callSelfie=false;p.syncCallCamera();
             check(p.callSelfie&&!p.net.camera&&p.selfie,"new call resets lens only, still off");
             tap(p,180,461);p.away(0);

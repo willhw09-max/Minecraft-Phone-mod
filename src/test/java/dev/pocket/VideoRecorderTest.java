@@ -49,6 +49,12 @@ public final class VideoRecorderTest {
             rec.submit(next,start+50_000_000,frame(3,360,480));Thread.sleep(40);
             rec.stop();var gap=await(rec);check(gap.frames()==4,"gaps repeat previous frame without speeding video");
             inspect(gap.path(),4);
+            start=System.nanoTime();
+            check(rec.start(360,480,start),"slow camera startup");
+            rec.submit(rec.session(),start+100_000_000L,frame(6,360,480));
+            rec.stop();var first=await(rec);
+            check(first.frames()==7,"slow first frame preserves elapsed slots");
+            inspect(first.path(),7);
             check(rec.start(360,480,System.nanoTime()),"empty sequence");rec.stop();
             check(await(rec).path()==null,"no empty recording");
         }

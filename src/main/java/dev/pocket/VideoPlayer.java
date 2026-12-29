@@ -17,6 +17,7 @@ final class VideoPlayer implements AutoCloseable {
         private final ArrayList<Entry> frames=new ArrayList<>();
         int width,height;
         double fps;
+        private final ArrayList<Entry> sound=new ArrayList<>();
         private int declaredFrames;
         private boolean mjpeg;
         private static final int RIFF=0x52494646,AVI=0x41564920,LIST=0x4c495354,
@@ -32,7 +33,7 @@ final class VideoPlayer implements AutoCloseable {
                 if(end!=file.length()||file.readInt()!=AVI)throw bad();
                 parse(12,end,0,false);
                 if(!mjpeg||width<1||height<1||width>1920||height>1920||fps<1||fps>120||
-                    frames.isEmpty()||frames.size()!=declaredFrames)throw bad();
+                    frames.isEmpty()||frames.size()!=declaredFrames||audio()&&(sound.size()!=frames.size()||fps!=VideoRecorder.FPS))throw bad();
             }catch(IOException|RuntimeException ex){file.close();throw ex;}
         }
         private IOException bad(){return new IOException("Unsupported or damaged Pocket video");}
@@ -61,6 +62,9 @@ final class VideoPlayer implements AutoCloseable {
                         if(scale<1||rate<1)throw bad();
                         fps=(double)rate/scale;mjpeg=true;
                     }
+                }else if(id==0x30317762&&media){
+                    if(size!=2*MjpegAvi.SAMPLE_RATE/VideoRecorder.FPS||sound.size()>=72000)throw bad();
+                    sound.add(new Entry(body,(int)size));
                 }else if(id==FRAME&&media){
                     if(size==0||size>16*1024*1024||frames.size()>=72_000)throw bad();
                     frames.add(new Entry(body,(int)size));
@@ -70,10 +74,18 @@ final class VideoPlayer implements AutoCloseable {
         }
         int count(){return frames.size();}
         double duration(){return count()/fps;}
-        BufferedImage decode(int index)throws IOException{
+        boolean audio(){return !sound.isEmpty();}
+        byte[] pcm(int index)throws IOException{
+            Entry e=sound.get(index);
+            byte[] bytes=new byte[e.size()];file.seek(e.offset());file.readFully(bytes);return bytes;
+        }
+        byte[] jpeg(int index)throws IOException{
             Entry e=frames.get(index);
             byte[] jpeg=new byte[e.size()];
-            file.seek(e.offset());file.readFully(jpeg);
+            file.seek(e.offset());file.readFully(jpeg);return jpeg;
+        }
+        BufferedImage decode(int index)throws IOException{
+            byte[] jpeg=jpeg(index);
             try(var in=new MemoryCacheImageInputStream(new ByteArrayInputStream(jpeg))){
                 var readers=ImageIO.getImageReaders(in);
                 if(!readers.hasNext())throw bad();
@@ -92,7 +104,10 @@ final class VideoPlayer implements AutoCloseable {
 
     private static final class Session {
         final Path path;
-        volatile boolean closed;
+        volatile boolean closed,audio,audible,editing;
+        volatile int filter;
+        double in,out=1;
+        synchronized void effect(int value){filter=value;version++;notifyAll();}
         BufferedImage frame;
         double duration,fps,base;
         long anchor,version;
@@ -137,29 +152,49 @@ final class VideoPlayer implements AutoCloseable {
     void toggle(){Session s=session;if(s!=null)s.toggle();}
     void seek(double ratio){Session s=session;if(s!=null)s.seek(ratio);}
     private void play(Session s){
+        javax.sound.sampled.SourceDataLine speaker=null;
+        int next=0;long generation=-1;
+        final int audioPacket=2*MjpegAvi.SAMPLE_RATE/VideoRecorder.FPS;
         try(Clip clip=new Clip(s.path)){
+            s.audio=clip.audio();
             synchronized(s){
                 if(s.closed)return;
                 s.duration=clip.duration();s.fps=clip.fps;
                 // First frame is always decoded before playback's clock begins.
             }
-            int last=-1;
+            int last=-1,lastFilter=-1;
             while(!s.closed){
-                int target;long version;
+                int target,filter;long version;boolean sound;
                 synchronized(s){
                     long now=System.nanoTime();s.finish(now);
                     target=Math.clamp((int)(s.position(now)*clip.fps),0,clip.count()-1);
-                    version=s.version;
+                    version=s.version;filter=s.filter;sound=s.audible&&s.playing;
+                }
+                if(!sound&&speaker!=null){speaker.close();speaker=null;}
+                if(sound){
+                    try{
+                        if(speaker==null){
+                            speaker=javax.sound.sampled.AudioSystem.getSourceDataLine(CameraAudio.FORMAT);
+                            speaker.open(CameraAudio.FORMAT,audioPacket*10);speaker.start();generation=-1;
+                        }
+                        if(generation!=version||next<target){speaker.flush();next=target;generation=version;}
+                        while(next<Math.min(target+5,clip.count())&&speaker.available()>=audioPacket&&!s.closed){
+                            byte[] buf=clip.pcm(next++);speaker.write(buf,0,buf.length);
+                        }
+                    }catch(javax.sound.sampled.LineUnavailableException|RuntimeException unavailable){s.audible=false;}
+                }
+                synchronized(s){
+                    if(lastFilter!=filter)last=-1;
                     if(target==last){
                         s.wait(s.playing?Math.max(2,Math.round(500/clip.fps)):250);
                         continue;
                     }
                 }
-                BufferedImage image=clip.decode(target);
+                BufferedImage image=clip.decode(target);if(filter!=0)image=PhotoEditor.apply(image,filter,0,false);
                 synchronized(s){
                     if(s.closed)return;
                     if(version!=s.version)continue;
-                    s.frame=image;last=target;
+                    s.frame=image;last=target;lastFilter=filter;
                     if(s.playing&&s.anchor==0)s.anchor=System.nanoTime();
                 }
             }
@@ -167,12 +202,20 @@ final class VideoPlayer implements AutoCloseable {
         catch(IOException|RuntimeException ex){
             synchronized(s){if(!s.closed){s.error="Could not play this local video";s.playing=false;s.anchor=0;}}
         }
+        finally{if(speaker!=null)speaker.close();}
     }
 
     void draw(Phone p){
         Snapshot state=snapshot();
         p.rect(0,0,360,640,0,Display.BLACK);p.text("< Back",13,49,-16,Display.WHITE);
-        p.hit(0,29,85,44,p::back);p.mid("Video",180,49,-18,Display.WHITE);
+        p.hit(0,29,85,44,p::back);Session s=session;
+        if(s!=null&&state.duration()>0){
+            if(s.audio)p.button(s.audible?"Mute":"Sound",88,32,86,34,0x373739,()->s.audible=!s.audible);
+            else p.mid("Video",165,49,-17,Display.WHITE);
+            p.button(s.editing?"Cancel":"Edit",262,32,87,34,0x373739,()->{
+                s.pause();s.editing=!s.editing;s.in=0;s.out=1;s.effect(0);
+            });
+        }
         BufferedImage image=state.image();
         if(image!=null){
             double scale=Math.min(356.0/image.getWidth(),440.0/image.getHeight());
@@ -191,6 +234,20 @@ final class VideoPlayer implements AutoCloseable {
         if(state.duration()>0)for(int i=0;i<104;i++){
             double target=(i+0.5)/104.0;
             p.hit(sliderX+i*3,sliderY-12,3,25,()->seek(target));
+        }
+        if(s!=null&&s.editing){
+            int a=sliderX+(int)(s.in*sliderW),b=sliderX+(int)(s.out*sliderW);
+            p.rect(a,sliderY,Math.max(1,b-a),4,2,0xffcc45);
+            p.dot(sliderX+filled,sliderY+2,6,Display.WHITE);
+            p.mid(String.format(java.util.Locale.ROOT,"%.2fs   •   %.2f – %.2fs",state.position(),s.in*state.duration(),s.out*state.duration()),180,550,13,Display.WHITE);
+            p.button("Start",6,568,72,38,0x393939,()->{s.pause();if(ratio<s.out)s.in=ratio;});
+            p.button("End",83,568,61,38,0x393939,()->{s.pause();if(ratio>s.in)s.out=ratio;});
+            p.button(PhotoEditor.FILTER[s.filter],149,568,91,38,0x393939,()->s.effect((s.filter+1)%PhotoEditor.FILTER.length));
+            p.button("Save copy",245,568,110,38,Display.BLUE,()->{
+                if(p.recorder.trim(s.path,s.in,s.out,s.filter)){s.editing=false;s.effect(0);p.info("Saving copy to Videos");}
+                else p.info("Video busy or unavailable");
+            });
+            return;
         }
         p.text(time(state.position()),24,551,13,0xd1d1d6);
         p.right(time(state.duration()),336,551,13,0xd1d1d6);

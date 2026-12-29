@@ -13,11 +13,8 @@ public final class CameraTest {
         checks++;
     }
     static void draw(Phone p){
-        p.now+=450;p.transition=0;
-        p.hits.clear();p.ready=true;
-        p.start(p.portrait,true,p.density);
-        CameraUI.draw(p);
-        p.g.dispose();
+        p.transition=0;
+        p.renderAt(p.now+450);
     }
     static void tap(Phone p,int x,int y){
         draw(p);p.click(x,y,0);
@@ -31,6 +28,21 @@ public final class CameraTest {
             if(args.length>0)ImageIO.write(p.portrait,"png",Path.of(args[0]).toFile());
             var first=CameraUI.shot(p);
             check(first==frame,"standard capture has no guides or overlays");
+            tap(p,122,499);
+            check(p.zoom==0&&p.frame==null,"0.5x lens invalidates stale crop");
+            for(float v:new float[]{50,70,85,98}){
+                float wide=SelfieGeometry.ultrawide(v);
+                check(Math.abs(Math.tan(Math.toRadians(wide/2))/Math.tan(Math.toRadians(v/2))-2)<.0001,
+                    "0.5x sees twice the field span");
+            }
+            check(SelfieGeometry.ultrawide(135)==140,"ultrawide projection cap");
+            CameraUI.leave(p);
+            check(p.zoom==1,"closing resets 0.5x");
+            var reader=new FrameReader();
+            var plan=reader.samplingPlan(1920,1080,1,2);
+            check(plan==reader.samplingPlan(1920,1080,1,2),"reuse crop plan");
+            check(plan!=reader.samplingPlan(1920,1080,2,2),"refresh crop on zoom");
+            reader.close();
             tap(p,310,579);
             check(p.selfie&&p.frame==null,"flip to front discards previous frame");
             p.frame=frame;

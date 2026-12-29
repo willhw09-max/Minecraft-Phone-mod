@@ -13,6 +13,7 @@ import static org.lwjgl.sdl.SDLPixels.*;
 
 /** The only hardware video path. Access begins after the user chooses Start preview. */
 final class Webcam implements AutoCloseable {
+    static boolean available(){return true;}
     private static final int FPS=30, MAX_DRAIN=8;
     private static final long PERIOD=1_000_000_000L/FPS;
     private long camera,deadline,nextFrame;

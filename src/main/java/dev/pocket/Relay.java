@@ -245,6 +245,8 @@ public final class Relay implements AutoCloseable {
                     announce(session,other); announce(other,session);
                 }
                 session.io.send("FEATURES","","snap1");
+                session.io.send("FEATURES","","ack1");
+                session.io.send("FEATURES","","drop1");
                 session.io.send("READY","",numbers.getProperty(n));
             }
             while(!closed){
@@ -407,6 +409,7 @@ public final class Relay implements AutoCloseable {
                 String id=a+"/"+UUID.randomUUID();
                 P m=new P(op,b,op.equals("TEXT")?d:"",id,now,p.bytes());
                 append(m);dirty=true;s.io.send(m);sendTo(b,m);
+                if(op.equals("TEXT")&&!p.id().isEmpty())s.io.send("ACK",b,p.id());
             }
             case "READ" -> {
                 boolean change=false;
@@ -421,6 +424,11 @@ public final class Relay implements AutoCloseable {
                 messages.clear();messages.addAll(temp);dirty=true;
                 sendTo(b,new P("READ",a,"","",cutoff,Wire.NONE));s.io.send(new P("SEEN",b,"","",cutoff,Wire.NONE));
             }
+            case "DROP" -> {
+                if(t==null||!v.contacts.contains(a)||!d.isEmpty()||!p.id().matches("[a-zA-Z0-9_-]{8,48}")||
+                        p.bytes().length>65536||p.time()<0||p.time()>25165824)return;
+                t.io.send(new P("DROP",a,"",p.id(),p.time(),p.bytes()));
+            }
             case "TYPE","GAME" -> {
                 if(t==null){if(op.equals("GAME"))error(s,"Player offline");return;}
                 t.io.send(op,a,op.equals("TYPE")?"":d);
@@ -433,7 +441,7 @@ public final class Relay implements AutoCloseable {
                     r=new Room(s,d.equals("1"));rooms.put(r.id,r);
                     s.io.send(new P("PLACED",b,p.id(),r.id));
                 }else if(r==null || !r.id.equals(p.id()) || !r.members.contains(a) || r.members.size()<2){return;}
-                if(r.members.size()+r.invites.size()>=4){error(s,"Call is full");return;}
+                if(r.members.size()+r.invites.size()>=5){error(s,"Call is full");return;}
                 for(String peer:r.members)if(!allowed(b,peer)){error(s,"Contact unavailable");return;}
                 for(String peer:r.invites.keySet())if(!allowed(b,peer)){error(s,"Contact unavailable");return;}
                 t.room=r;r.invites.put(b,System.currentTimeMillis()+RING_MS);r.inviters.put(b,a);

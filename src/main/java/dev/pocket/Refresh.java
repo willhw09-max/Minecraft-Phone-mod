@@ -5,7 +5,7 @@ final class Refresh {
     static final int PHONE_FPS=60;
     private long next,period;
     boolean due(long now,int fps){
-        long step=1_000_000_000L/Math.clamp(fps,1,PHONE_FPS);
+        long step=1_000_000_000L/Math.clamp(fps,1,144);
         if(step!=period||next==0||now-next>=step){period=step;next=now+step;return true;}
         if(now-next < -1_000_000L)return false;
         next+=step;

@@ -37,7 +37,7 @@ final class PrivateHost implements AutoCloseable {
     private record Identity(SSLContext context,String pin){}
 
     // Reject shorthand and leading zeros. Parsing an invitation must never resolve a hostname.
-    private static Inet4Address numeric(String value) throws IOException{
+    private static Inet4Address numeric(String value,boolean vpn) throws IOException{
         if(value==null||value.length()>15||!value.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))
             throw new IOException("Expected a private IPv4 address");
         String[] parts=value.split("\\.");
@@ -49,31 +49,53 @@ final class PrivateHost implements AutoCloseable {
             octets[i]=(byte)n;
         }
         Inet4Address ip=(Inet4Address)InetAddress.getByAddress(octets);
-        if(!ip.isSiteLocalAddress())throw new IOException("Choose a private LAN address");
+        if(vpn?!shared(ip):!ip.isSiteLocalAddress())throw new IOException("Choose a private network address");
         return ip;
     }
 
+    // Shared address space alone is not evidence of a VPN. Host selection
+    // also requires a matching local adapter. Never pick a shared address by default
+    // when a standard private address is available.
+    private static boolean shared(Inet4Address ip){
+        byte[] b=ip.getAddress();
+        return b[0]==100&&(b[1]&0xc0)==0x40;
+    }
+    static boolean overlay(String address){
+        if(address==null||!address.startsWith("100."))return false;
+        try{return shared(numeric(address,true));}catch(IOException ex){return false;}
+    }
+    static boolean recognizedAdapter(String label){
+        if(label==null)return false;
+        String name=label.toLowerCase(Locale.ROOT);
+        return name.contains("tailscale")||name.contains("zerotier")||name.contains("wireguard");
+    }
     static List<String> addresses(){
         var found=new LinkedHashSet<String>();
+        var vpn=new LinkedHashSet<String>();
         try{
             for(var nic:Collections.list(NetworkInterface.getNetworkInterfaces())){
                 try{
                     if(!nic.isUp()||nic.isLoopback())continue;
-                    for(var ip:Collections.list(nic.getInetAddresses()))
-                        if(ip instanceof Inet4Address&&ip.isSiteLocalAddress())found.add(ip.getHostAddress());
+                    for(var ip:Collections.list(nic.getInetAddresses())){
+                        if(!(ip instanceof Inet4Address v4))continue;
+                        if(ip.isSiteLocalAddress())found.add(ip.getHostAddress());
+                        else if(shared(v4)&&(recognizedAdapter(nic.getDisplayName())||recognizedAdapter(nic.getName())))
+                            vpn.add(ip.getHostAddress());
+                    }
                 }catch(SocketException ignored){/* Interface changed during enumeration. */}
             }
         }catch(SocketException|SecurityException ignored){return List.of();}
+        found.addAll(vpn);
         return List.copyOf(found);
     }
 
     static Invite parse(String pasted,String myName) throws IOException{
         if(pasted==null||pasted.length()>280)throw new IOException("Invalid Pocket invitation");
         String[] f=pasted.strip().split("\\|",-1);
-        if(f.length!=6||!f[0].equals("pocket1")||!Wire.name(f[3])||
+        if(f.length!=6||(!f[0].equals("pocket1")&&!f[0].equals("pocket-vpn1"))||!Wire.name(f[3])||
                 !f[2].matches("[1-9][0-9]{0,4}")||!f[4].matches("[A-Za-z0-9_-]{43}")||
                 !f[5].matches("[0-9a-fA-F]{64}"))throw new IOException("Invalid Pocket invitation");
-        numeric(f[1]);
+        numeric(f[1],f[0].equals("pocket-vpn1"));
         int p=Integer.parseInt(f[2]);
         if(p>65535)throw new IOException("Invalid host port");
         if(!f[3].equals(myName))throw new IOException("Invite is for a different player");
@@ -82,7 +104,7 @@ final class PrivateHost implements AutoCloseable {
 
     /** Key generation and filesystem work belong on the caller's worker thread. */
     static PrivateHost start(Path directory,String hostName,String address) throws Exception{
-        Inet4Address local=numeric(address);
+        Inet4Address local=numeric(address,overlay(address));
         if(!addresses().contains(address))throw new IOException("LAN address no longer available");
         return bind(directory,hostName,local,24751);
     }
@@ -122,7 +144,7 @@ final class PrivateHost implements AutoCloseable {
         localInvite=encode(owner,token);
     }
     private String encode(String name,String token){
-        return "pocket1|"+host+"|"+port()+"|"+name+"|"+token+"|"+pin;
+        return (overlay(host)?"pocket-vpn1|":"pocket1|")+host+"|"+port()+"|"+name+"|"+token+"|"+pin;
     }
     int port(){return relay.port();}
     synchronized String ownerInvite(){return localInvite;}

@@ -22,14 +22,23 @@ try:
     cls=[(p,out) for p in sorted(out.rglob('*.class'))]
     res=Path('src/main/resources')
     mod=[f for f in cls ]+[(p,res) for p in sorted(res.rglob('*')) if p.is_file()]
-    pack('Pocket-1.6.3.jar','',mod)
+    pack('Pocket-1.9.0.jar','',mod)
     pack('relay.jar','dev.pocket.Relay',[f for f in cls if f[0].name.startswith(('Wire','Relay'))])
-    print('Built Pocket-1.6.3.jar and relay.jar',flush=True)
+    print('Built Pocket-1.9.0.jar and relay.jar',flush=True)
     if '--test' in sys.argv:
         run(args+[os.pathsep.join([str(out),cp]),'-d',str(out),*map(str,sorted(Path('src/test/java').rglob('*.java')))],check=True)
-        for name in ['GameTest','PhoneTest','SettingsUITest','PhotoAlbumsTest','ExtraAppsTest','GoogleTest','GoogleSessionTest','YouTubeTest','MapsTest','SnapTest','NotesUITest','WeatherUITest','MusicUITest','AssistantUITest','AssistantModelTest','AssistantBundleTest','AssistantSearchTest','AssistantWorldTest','AssistantOfflineTest','RenderPerfTest','WebViewInteractionTest','CameraTest','SelfieTest','FaceTimeCameraTest','VideoRecorderTest','VideoPlayerTest','FrameReaderTest','NumberTest','StreamTest','HostTest','RelayCheck']:
-            if (out/('dev/pocket/'+name+'.class')).exists():
-                extra=[str(Path(os.environ["POCKET_TEST_CERT"]).resolve())] if name=="RelayCheck" and os.environ.get("POCKET_TEST_CERT") else []
-                run([tool('java'),'-Djava.awt.headless=true','-cp',os.pathsep.join([str(out),str(res),'../deps/lib/*','../deps/client.jar']),'dev.pocket.'+name,*extra],check=True,timeout=100)
+        failed=[]
+        from checks import SUITES
+        for name in SUITES:
+            if not (out/('dev/pocket/'+name+'.class')).exists():raise RuntimeError('Missing test '+name)
+            extra=[str(Path(os.environ["POCKET_TEST_CERT"]).resolve())] if name in ("RelayCheck","RelaySetupTest") and os.environ.get("POCKET_TEST_CERT") else []
+            props=['-Djava.awt.headless=true']
+            if name=='RelaySetupTest' and extra:
+                hosts=out/'loopback.hosts'
+                hosts.write_text('127.0.0.1 relay.pocket.test localhost\n',encoding='ascii')
+                props.append('-Djdk.net.hosts.file='+str(hosts.resolve()))
+            status=run([tool('java'),*props,'-cp',os.pathsep.join([str(out),str(res),'../deps/lib/*','../deps/client.jar']),'dev.pocket.'+name,*extra],timeout=100)
+            if status.returncode: failed.append(name)
+        if failed:raise RuntimeError('Failed tests '+', '.join(failed))
 finally:
     shutil.rmtree(out,ignore_errors=True)

@@ -13,6 +13,7 @@ final class Album implements AutoCloseable {
     final Properties prefs=new Properties();
     final List<BufferedImage> pics=new CopyOnWriteArrayList<>();
     final Map<BufferedImage,Path> photoPaths=Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<BufferedImage,PhotoDetails> details=Collections.synchronizedMap(new WeakHashMap<>());
     final ExecutorService io=Executors.newSingleThreadExecutor(r->Thread.ofPlatform().daemon().name("Pocket storage").unstarted(r));
     volatile String error="";
     volatile BufferedImage custom;
@@ -27,7 +28,19 @@ final class Album implements AutoCloseable {
             reload();
             try(var stream=Files.list(dir.resolve("photos"))){
                 for(Path file:stream.filter(p->p.getFileName().toString().endsWith(".png")).sorted(Comparator.reverseOrder()).limit(72).toList()){
-                    try{BufferedImage b=read(file);if(b!=null){photoPaths.put(b,file);if(!keep(b,false))break;}}catch(IOException ignored){}
+                    try{
+                        if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))continue;
+                        BufferedImage b=read(file);
+                        if(b!=null){
+                            PhotoDetails capture=PhotoDetails.read(file);
+                            synchronized(this){
+                                if(photoPaths.containsValue(file))continue;
+                                photoPaths.put(b,file);
+                                if(capture!=null)details.put(b,capture);
+                                if(!keep(b,false))break;
+                            }
+                        }
+                    }catch(IOException ignored){}
                 }
             }catch(IOException e){error="Can't read photo folder";}
         });
@@ -84,6 +97,11 @@ final class Album implements AutoCloseable {
         return true;
     }
     Path pathOf(BufferedImage image){return photoPaths.get(image);}
+    PhotoDetails detailsOf(BufferedImage image){return details.get(image);}
+    void forgetLocation(BufferedImage image,Path path)throws IOException{
+        PhotoDetails.remove(path);
+        details.remove(image);
+    }
     void restored(Path path,BufferedImage image){photoPaths.put(image,path);keep(image,true);}
     // The UI can only remove an exact local camera-roll or vault file, never an
     // arbitrary path, wallpaper, linked file, or another folder's contents.
@@ -99,20 +117,57 @@ final class Album implements AutoCloseable {
     void delete(BufferedImage image,Path expected)throws IOException{
         Path actual=pathOf(image);
         if(actual==null||!actual.equals(expected)||!pics.contains(image))throw new IOException("Photo selection changed");
-        Files.delete(checkedMedia(dir,"photos",actual,".png"));
+        Path file=checkedMedia(dir,"photos",actual,".png");
+        forgetLocation(image,file);
+        Files.delete(file);
         pics.remove(image);photoPaths.remove(image);
     }
     void save(BufferedImage image,boolean wallpaper){
+        save(image,wallpaper,null);
+    }
+    synchronized void save(BufferedImage source,boolean wallpaper,PhotoDetails capture){
+        // A chat image or a paused camera can supply the very same object twice.
+        // Give every saved entry its own identity so removal never orphans a file.
+        BufferedImage image;
+        if(!wallpaper&&photoPaths.containsKey(source)){
+            image=Display.canvas(source.getWidth(),source.getHeight());
+            var g=image.createGraphics();
+            try{g.setComposite(java.awt.AlphaComposite.Src);g.drawImage(source,0,0,null);}
+            finally{g.dispose();}
+        }else image=source;
         Path path=dir.resolve(wallpaper?"wallpaper.png":"photos/"+System.currentTimeMillis()+"-"+UUID.randomUUID()+".png");
         if(wallpaper)custom=image;
-        else{photoPaths.put(image,path);keep(image,true);}
+        else{photoPaths.put(image,path);if(capture!=null)details.put(image,capture);keep(image,true);}
         io.execute(()->{
+            Path temp=null;
             try{
-
-                Path temp=path.resolveSibling(path.getFileName()+".tmp");
-                ImageIO.write(image,"png",temp.toFile());replace(temp,path);
-            }catch(IOException e){error="Could not write image";}
+                temp=Files.createTempFile(path.getParent(),"pocket-",".tmp");
+                if(!ImageIO.write(image,"png",temp.toFile()))throw new IOException("PNG encoding error");
+                replace(temp,path);
+            }catch(IOException e){
+                if(!wallpaper){pics.remove(image);photoPaths.remove(image);details.remove(image);}
+                error="Could not write image";return;
+            }finally{if(temp!=null)try{Files.deleteIfExists(temp);}catch(IOException ignored){}}
+            if(capture!=null&&!wallpaper)try{capture.write(path);}
+            catch(IOException e){error="Saved photo without location details";}
         });
+    }
+    Path exportScreenshot(BufferedImage image)throws IOException{
+        Path root=dir.toAbsolutePath().normalize().getParent();
+        if(root==null)throw new IOException("No game directory");
+        Path folder=root.resolve("screenshots");
+        if(!Files.exists(folder,LinkOption.NOFOLLOW_LINKS))Files.createDirectory(folder);
+        if(!Files.isDirectory(folder,LinkOption.NOFOLLOW_LINKS)||!folder.toRealPath().equals(root.toRealPath().resolve("screenshots")))
+            throw new IOException("Screenshots folder unavailable");
+        Path original=pathOf(image);
+        if(original!=null)original=checkedMedia(dir,"photos",original,".png");
+        Path output=folder.resolve("Pocket-"+UUID.randomUUID()+".png");
+        // Preserve full-resolution local captures. Incoming images are encoded from pixels.
+        if(original!=null&&detailsOf(image)!=null)Files.copy(original,output);
+        else try(var out=Files.newOutputStream(output,StandardOpenOption.CREATE_NEW)){
+            if(!ImageIO.write(image,"png",out))throw new IOException("PNG encoding error");
+        }
+        return output;
     }
     @Override public void close(){
         io.shutdown();

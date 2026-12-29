@@ -121,6 +121,11 @@ final class Wire {
         }
         // Control and voice go before video. The relay keeps one latest frame per
         // source, in round-robin order even if one participant produces faster.
+        synchronized boolean frameWaiting(){return !pictures.isEmpty();}
+        synchronized void discardMedia(String peer,String id){
+            queue.removeIf(p->p.op().equals("DROP")&&p.peer().equals(peer)&&p.id().equals(id));
+            notifyAll();
+        }
         synchronized void send(P p) {
             if(socket.isClosed())return;
             switch(p.op()){

@@ -21,8 +21,14 @@ abstract class Display {
     boolean dark;
     static BufferedImage canvas(int w,int h){return new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB);}
     static BufferedImage art(String name) {
+        if(name.equals("Calendar")){
+            String key="calendar.day."+java.time.LocalDate.now().getDayOfMonth();
+            return images.computeIfAbsent(key,n->AppSymbols.create("Calendar"));
+        }
         return images.computeIfAbsent(name,n->{
             String id=n.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");
+            if(n.equals("Arcade"))return ArcadeHub.icon();
+            if(PhoneShell.NEW.contains(n))return AppSymbols.create(n);
             if(n.equals("Google"))return googleIcon();
             if(n.equals("Assistant"))return AssistantUI.icon();
             if(n.equals("Maps"))return MapsUI.icon();
@@ -97,6 +103,7 @@ abstract class Display {
         g.drawImage(art(name),x-size/2,y-size/2,size,size,null);
     }
     void person(String s,int x,int y,int radius){
+        if(this instanceof Phone p&&ContactStyle.paint(p,s,x,y,radius))return;
         dot(x,y,radius,Color.HSBtoRGB(Math.floorMod(s.hashCode(),97)/97f,0.48f,0.82f));
         if(!s.isEmpty())mid(s.substring(0,1).toUpperCase(Locale.ROOT),x,y,-radius,WHITE);
     }

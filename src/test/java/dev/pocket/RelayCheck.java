@@ -44,7 +44,7 @@ public final class RelayCheck {
         c.answer(true);waitFor("three members",()->c.active&&a.participants.size()==3&&b.participants.size()==3);
         a.invite(d.me);waitFor("fourth invited",()->d.incoming);
         d.answer(true);waitFor("four members",()->d.active&&a.participants.size()==4);
-        a.invite(e.me);waitFor("fifth held outside",()->event(a,"status","Call is full")&&!e.incoming);
+        a.invite(e.me);waitFor("fifth ringing without media",()->e.incoming&&a.invited.contains(e.me));
         BufferedImage sample=new BufferedImage(500,800,BufferedImage.TYPE_INT_ARGB);
         sample.setRGB(50,60,0xff990000);
         a.frame(sample);
@@ -57,6 +57,9 @@ public final class RelayCheck {
         Thread.sleep(150);a.camera(true);a.frame(sample);a.camera(false);
         Thread.sleep(250);
         check(b.frames.isEmpty()&&c.frames.isEmpty(),"pending camera frame cannot reappear after switch off");
+        e.answer(true);waitFor("fifth joins",()->e.active&&a.participants.size()==5&&e.participants.size()==5);
+        a.frame(sample);check(e.frames.isEmpty(),"stopped camera remains off after new member joins");
+        e.hangup();waitFor("fifth leaves",()->!e.active&&a.participants.size()==4);
         a.hangup();waitFor("group continues after host leaves",()->!a.active&&b.participants.size()==3&&c.active&&d.active);
         d.disconnect();waitFor("group membership follows disconnect",()->b.active&&b.participants.size()==2);
         b.hangup();waitFor("final participant leaves call",()->!b.active&&!c.active&&c.callId.isEmpty()&&c.frames.isEmpty()&&!c.mic&&!c.camera);

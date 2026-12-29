@@ -80,6 +80,7 @@ public final class PocketClient implements ClientModInitializer {
     static void init(Minecraft mc){
         var dir=mc.gameDirectory.toPath().resolve("pocket");
         phone=new Phone(dir,mc.getUser().getName());
+        phone.photoShare.nearby=()->PhotoNearby.list(mc);
         phone.assistant.source=()->AssistantWorld.capture(mc);
         phone.quality.limit=com.mojang.blaze3d.systems.RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSize();
         phone.clipboard=()->mc.keyboardHandler.getClipboard();
@@ -145,13 +146,14 @@ public final class PocketClient implements ClientModInitializer {
         invalidate();
     }
     static void hide(Minecraft mc){
-        phone.photoAlbums.lockIfPrivate(phone);
+        boolean wasPrivate=PhotoAlbums.privatePage(phone.paintedPage)||PhotoAlbums.privatePage(phone.page);
+        phone.photoShare.reset();phone.photoAlbums.lockIfPrivate(phone);phone.shell.hide(phone);phone.tools.suspend(phone);
         if(AssistantUI.family(phone.page))phone.assistant.onHide();
         if(phone.page.equals("Snap"))phone.snap.leave(phone);
         if(phone.page.equals("YouTube"))phone.youtube.close();
         if(phone.page.equals("Music"))phone.music.close();
         if(phone.page.equals("Google"))phone.google.close();
-        tucked=phone.page.equals("Webcam")||phone.page.equals("Camera")||phone.page.equals("Call")?0:System.nanoTime();
+        tucked=wasPrivate||phone.shell.guarded(phone)||phone.page.equals("Webcam")||phone.page.equals("Camera")||phone.page.equals("Call")?0:System.nanoTime();
         if(phone.page.equals("Camera"))CameraUI.leave(phone);
         phone.lowering=false;
         visible=false;phone.dragging=false;stopView();simulation.advance("",0,false);phone.endWebcam();webcam.close();
@@ -165,6 +167,7 @@ public final class PocketClient implements ClientModInitializer {
         if(change.type()!=current)mc.options.setCameraType(change.type());
     }
     /** True only for our active local front camera; never changes other players or ordinary F5 views. */
+    public static int selfiePose(){return phone==null?0:CameraUI.pose(phone);}
     public static boolean selfieActiveFor(int entityId){
         Minecraft mc=Minecraft.getInstance();
         return captureAllowed(mc)&&phone.captureFront()&&rig.ready(mc.options.getCameraType(),CameraType.THIRD_PERSON_FRONT)&&
@@ -230,7 +233,9 @@ public final class PocketClient implements ClientModInitializer {
         phone.lowering=visible&&mc.gui.screen()==null&&gameplay&&!mc.gui.hud.isHidden();
         phone.net.presence(visible,phone.caseRgb);
         if(visible&&phone.page.equals("Maps")&&mc.isWindowActive()&&mc.gui.overlay()==null&&(focusing()||mc.gui.screen()==null))MapsWorld.update(mc,phone.maps);else phone.maps.suspend();
-        phone.tick(0,focusing());
+        SkinCache.update(mc);
+        phone.tools.world(phone,mc);
+        phone.tick(0,focusing()&&mc.isWindowActive()&&mc.gui.overlay()==null);
         webcam.tick(phone,visible&&focusing()&&mc.isWindowActive()&&mc.gui.overlay()==null);
         if(!captureAllowed(mc)){
             if(phone.recorder.active())phone.recorder.stop();
@@ -257,6 +262,10 @@ public final class PocketClient implements ClientModInitializer {
     public static void draw(){
         if(phone==null)return;
         Minecraft mc=Minecraft.getInstance();
+        if(PhotoAlbums.privatePage(phone.page)&&(!mc.isWindowActive()||!focusing()||mc.gui.overlay()!=null)){
+            phone.photoAlbums.lockIfPrivate(phone);
+            invalidate();
+        }
         if(mc.level==null||mc.player==null||mc.gui.overlay()!=null||(!focusing()&&mc.gui.hud.isHidden())){
             simulation.advance("",0,false);return;
         }
@@ -267,7 +276,7 @@ public final class PocketClient implements ClientModInitializer {
         boolean showing=visible&&(active||mc.gui.screen()==null);
         webcam.draw(phone,visible&&active&&mc.isWindowActive()&&mc.gui.overlay()==null);
         double step=simulation.advance(phone.page,t,showing&&mc.isWindowActive()&&phone.plays(active)
-                &&!phone.games.paused&&!phone.games.ask);
+                &&(phone.page.equals("Arcade")||!phone.games.paused&&!phone.games.ask));
         if(step>0)phone.advanceGame(step,active);
         if(!visible&&tucked!=0&&t-tucked<145_000_000L&&mc.gui.screen()==null&&!phone.banner()){
             float f=(t-tucked)/145_000_000f;
@@ -288,15 +297,15 @@ public final class PocketClient implements ClientModInitializer {
             boolean camera=phone.page.equals("Camera"),call=phone.page.equals("Call"),web=phone.page.equals("Webcam");
             boolean moving=phone.motion.running(ms-phone.transition);
             boolean wasDirect=phone.directPreview;
-            if(camera&&captureAllowed(mc)&&CameraUI.nativeColor(phone)&&!phone.recorder.active()){
+            if(camera&&captureAllowed(mc)&&CameraUI.nativeColor(phone)){
                 if(frontLast!=phone.selfie){live.close();frontLast=phone.selfie;}
-                phone.directPreview=live.prepare(mc,phone.zoom)&&!moving;
+                phone.directPreview=live.prepare(mc,Math.max(1,phone.zoom))&&!moving;
             }else{live.close();phone.directPreview=false;}
             boolean windowActive=mc.isWindowActive();
-            boolean fast=windowActive&&(moving||ms-phone.wake<325||ms-phone.noticeStart<240||
+            boolean fast=windowActive&&(moving||PhotoEditor.moving(phone,ms)||phone.shell.animating(phone)||phone.page.equals("Arcade")&&phone.plays(active)||phone.alerts.moving(phone,ms)||ms-phone.wake<325||ms-phone.noticeStart<240||
                 phone.noteUntil>ms&&phone.noteUntil-ms<220||
                 phone.game()&&phone.plays(active)&&!phone.games.paused&&!phone.games.ask||
-                camera&&(CameraUI.moving(phone,ms)||phone.recorder.active()||phone.recorder.busy())||
+                camera&&(CameraUI.moving(phone,ms)||phone.recorder.active()&&!phone.directPreview)||
                 phone.page.equals("Clock")&&phone.stopStart>0||phone.page.equals("Thread")&&phone.net.typingNow(phone.peer));
             int frames=0;
             boolean media=call&&phone.video()||AssistantUI.family(phone.page)&&phone.assistant.running||phone.page.equals("Snap");
@@ -319,10 +328,10 @@ public final class PocketClient implements ClientModInitializer {
             boolean immediate=panel.changed==0||!panel.live()||!lastPage.equals(phone.page)||wasDirect!=phone.directPreview||
                 fast!=fastLast||windowActive!=lastWindowActive||active!=lastFocus||frames!=lastFrames||lastUiStamp!=stamp;
             if(windowActive&&!phone.recorder.active()&&phone.quality.adapt(phone,phoneExtent(mc,w,h,wide),t))immediate=true;
-            int rate=Refresh.uiRate(phone.page,windowActive,fast,phone.directPreview,media);
+            int rate=phone.shell.rate(phone,Refresh.uiRate(phone.page,windowActive,fast,phone.directPreview,media),fast);
             if(updates.due(t,rate,immediate)){
                 long begin=System.nanoTime();
-                panel.upload(mc,phone.render());
+                panel.upload(mc,phone.render());phone.shell.painted(phone,System.nanoTime()-begin);
                 if(windowActive)phone.quality.record(System.nanoTime()-begin,fast||camera||call||web||media);
                 (wide?vertical:horizontal).changed=0;
                 fastLast=fast;lastPage=phone.page;lastFrames=frames;lastWindowActive=windowActive;lastFocus=active;lastUiStamp=stamp;
@@ -350,7 +359,7 @@ public final class PocketClient implements ClientModInitializer {
         long session=!camera&&phone.callGameVideo()?phone.net.captureSession():-1;
         if(!camera&&session<0)return;
         long frameTime=System.nanoTime();
-        int rate=recording>=0?VideoRecorder.FPS:!camera||!phone.directPreview?30:6;
+        int rate=recording>=0?phone.recorder.captureRate():!camera||!phone.directPreview?30:CameraUI.previewRate(phone);
         if(!shot&&!samples.due(frameTime,rate))return;
         // Calls use the clean lens, regardless of the Camera app's previous filter or zoom.
         int serial=epoch,z=camera?phone.zoom:1,filter=camera?phone.filter:0;
@@ -358,13 +367,13 @@ public final class PocketClient implements ClientModInitializer {
         long id=++requested,transition=phone.transition;
         int scale=camera?Math.min(2,phone.density):1;
         if(shot)phone.requestPhoto=false;
-        boolean accepted=reader.read(mc,z,filter,scale,out->{
+        boolean accepted=reader.read(mc,Math.max(1,z),filter,scale,out->{
             if(epoch!=serial||!captureReady(mc)||camera!=phone.page.equals("Camera")||phone.captureFront()!=front||
                 phone.transition!=transition||camera&&(phone.zoom!=z||phone.filter!=filter)||
                 !camera&&phone.net.captureSession()!=session)return;
             if(out==null){if(shot)phone.info("Camera unavailable");return;}
             if(id>delivered){
-                delivered=id;phone.frame=out;
+                delivered=id;phone.frame=out;if(camera)CameraUI.observe(phone,frameTime);
                 if(recording>=0&&phone.recorder.session()==recording){
                     // Preview and recording share this exact clean camera frame and camera effects.
                     phone.recorder.submit(recording,frameTime,CameraUI.videoFrame(phone));
@@ -403,7 +412,7 @@ public final class PocketClient implements ClientModInitializer {
     static final class PhoneScreen extends Screen {
         PhoneScreen(){super(Component.literal("Pocket"));}
         @Override protected void init(){Minecraft.getInstance().textInputManager().startTextInput(this);}
-        @Override public void removed(){Minecraft.getInstance().textInputManager().stopTextInput(this);if(phone!=null){phone.dragging=false;phone.endWebcam();webcam.close();}}
+        @Override public void removed(){Minecraft.getInstance().textInputManager().stopTextInput(this);if(phone!=null){phone.dragging=false;phone.photoAlbums.lockIfPrivate(phone);phone.endWebcam();webcam.close();}}
         @Override public boolean isPauseScreen(){return false;}
         @Override public void extractBackground(GuiGraphicsExtractor g,int x,int y,float delta){}
         @Override public void extractRenderState(GuiGraphicsExtractor g,int x,int y,float delta){}
@@ -436,7 +445,10 @@ public final class PocketClient implements ClientModInitializer {
                 case InputConstants.KEY_RIGHT -> 262;
                 case InputConstants.KEY_SPACE -> 32;
                 case InputConstants.KEY_TAB -> 258;
-                default -> k>=InputConstants.KEY_A&&k<=InputConstants.KEY_Z?65+k-InputConstants.KEY_A:-1;
+                case InputConstants.KEY_0,InputConstants.KEY_NUMPAD0 -> 48;
+                default -> k>=InputConstants.KEY_1&&k<=InputConstants.KEY_9?49+k-InputConstants.KEY_1:
+                        k>=InputConstants.KEY_NUMPAD1&&k<=InputConstants.KEY_NUMPAD9?49+k-InputConstants.KEY_NUMPAD1:
+                        k>=InputConstants.KEY_A&&k<=InputConstants.KEY_Z?65+k-InputConstants.KEY_A:-1;
             };
             boolean ctrl=e.hasControlDown();
             phone.key(code,ctrl,ctrl&&code==86&&!phone.input.isEmpty()?mc.keyboardHandler.getClipboard():"");

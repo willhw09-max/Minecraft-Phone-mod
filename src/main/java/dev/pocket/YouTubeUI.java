@@ -27,7 +27,7 @@ final class YouTubeUI implements AutoCloseable {
     URI last;
     void navigate(URI url){
         if(!youtubeUrl(url))return;
-        if(view instanceof GoogleView.Browser browser&&browser.failed){view.close();view=null;}
+        if(view!=null&&view.failed()){view.close();view=null;}
         if(view==null)view=factory.get();
         last=url;view.search(url);
     }
@@ -41,17 +41,22 @@ final class YouTubeUI implements AutoCloseable {
     }
     void draw(Phone p){
         p.title("YouTube");GoogleView.zoomButtons(p,view);
+        if(view!=null&&view.frame()!=null){
+            p.rect(83,31,141,49,0,p.paper);p.mid("YouTube",129,54,-17,p.ink);
+            GoogleView.reloadButton(p,view);
+        }
         p.field("youtube.query","Search YouTube",12,85,260);
         p.button("Go",278,86,70,40,0xe02436,()->search(p));
         BufferedImage img=view==null?null:view.frame();
         if(img!=null){
-            GoogleView.drawFrame(p,img,TOP);
+            GoogleView.drawFrame(p,img,TOP);GoogleView.busyHint(p,view);
         }else{
             p.rect(0,TOP,360,450,0,p.tile);
             p.icon("YouTube",180,223,84);
             p.mid("YouTube",180,285,-24,p.ink);
             p.mid(p.fit(view==null?"Search for videos or open YouTube":view.status(),334,14),180,325,14,p.sub);
             if(view==null)p.button("Open YouTube",92,358,176,38,0xe02436,()->navigate(HOME));
+            else if(view.failed()&&last!=null)p.button("Try again",92,358,176,38,0xe02436,()->navigate(last));
             else p.mid("Use your browser if playback is unavailable.",180,356,13,p.sub);
             p.mid("Separate browser profile. No offline downloads.",180,411,13,p.sub);
         }

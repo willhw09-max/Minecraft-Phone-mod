@@ -14,7 +14,7 @@ import static dev.pocket.Display.*;
 
 /** Private LAN setup. Only explicit button actions enumerate interfaces, access the clipboard or connect. */
 final class NetworkUI implements AutoCloseable {
-    private enum Job { NONE, ADDRESSES, START, INVITE, STOP }
+    private enum Job { NONE, ADDRESSES, START, INVITE, STOP, SAVE, LOAD, FORGET }
     private final ExecutorService worker=Executors.newSingleThreadExecutor(
             Thread.ofVirtual().name("Pocket LAN setup").factory());
     private final ArrayDeque<Consumer<Phone>> replies=new ArrayDeque<>();
@@ -27,6 +27,16 @@ final class NetworkUI implements AutoCloseable {
     private int selected;
     private String endpoint="",guest="",message="";
     private PrivateHost.Invite review;
+    private boolean remote,fromSaved,saved,currentSaved,showPin,confirmStop;
+    private String hostPin="";
+    private PrivateHost.Invite entered;
+    private long joinedEpoch;
+    private Future<Boolean> savedCheck;
+    private boolean checked;
+    private Job prompt=Job.NONE;
+    private static boolean inView(Phone p){
+        return p.page.equals("Wi-Fi")&&p.focused&&!p.net.incoming&&!p.alarm;
+    }
     private long expires,copyConsent;
 
     private void post(long ticket,Consumer<Phone> completion){
@@ -41,13 +51,23 @@ final class NetworkUI implements AutoCloseable {
         busy=Job.NONE;
     }
     private void clearReview(){
-        review=null;guest="";expires=0;
+        review=null;remote=fromSaved=showPin=confirmStop=false;guest="";expires=0;prompt=Job.NONE;
+    }
+    void leave(){
+        if(busy==Job.LOAD)invalidate();
+        clearReview();copyConsent=0;
+    }
+    boolean back(){
+        if(busy==Job.LOAD||prompt!=Job.NONE||review!=null||!guest.isEmpty()||showPin||confirmStop){
+            leave();return true;
+        }
+        return false;
     }
     void tick(Phone p){
         if(closed)return;
-        if(!p.page.equals("Wi-Fi")||!p.focused||p.net.incoming||p.alarm){
-            clearReview();
-            copyConsent=0;
+        if(entered!=null&&(joinedEpoch!=p.net.accountEpoch||!connected(p))){entered=null;currentSaved=false;}
+        if(!inView(p)){
+            leave();
         }else if(expires!=0&&System.nanoTime()-expires>=0){
             clearReview();
             message="Review expired. Try again.";
@@ -59,6 +79,58 @@ final class NetworkUI implements AutoCloseable {
             busy=Job.NONE;
             reply.accept(p);
         }
+    }
+    private void checkDisk(Phone p){
+        if(closed||checked||!SavedRelay.supported())return;
+        if(savedCheck==null){
+            Path base=p.album.dir;String player=p.net.me;
+            savedCheck=worker.submit(()->SavedRelay.exists(base,player));
+        }
+        if(savedCheck.isDone()){
+            try{saved=savedCheck.resultNow();}catch(IllegalStateException failure){saved=false;}
+            checked=true;savedCheck=null;
+        }
+    }
+    private void ask(Phone p,Job next){
+        if(closed||!inView(p)||busy!=Job.NONE)return;
+        prompt=next;message="";expires=System.nanoTime()+60_000_000_000L;
+    }
+    private void disk(Phone p,Job job){
+        if(closed||!inView(p)||busy!=Job.NONE||!SavedRelay.supported())return;
+        if(job!=Job.LOAD&&(job!=prompt||expires==0||System.nanoTime()-expires>=0))return;
+        if(job==Job.LOAD&&(connected(p)||!saved||hosting))return;
+        if(job==Job.SAVE&&(entered==null||joinedEpoch!=p.net.accountEpoch||!p.net.online))return;
+        if(job==Job.FORGET&&!saved)return;
+        clearReview();message="";
+        Path base=p.album.dir;String player=p.net.me;
+        PrivateHost.Invite target=entered;
+        busy=job;
+        long ticket=++generation;
+        operation=worker.submit(()->{
+            try{
+                if(ticket!=generation)return;
+                if(job==Job.LOAD){
+                    var value=SavedRelay.load(base,player);
+                    post(ticket,phone->{
+                        if(!inView(phone)||connected(phone))return;
+                        review=value;fromSaved=remote=true;
+                        expires=System.nanoTime()+60_000_000_000L;
+                    });
+                }else{
+                    if(job==Job.SAVE)SavedRelay.save(base,player,target);
+                    else SavedRelay.forget(base,player);
+                    post(ticket,phone->{
+                        saved=currentSaved=job==Job.SAVE;
+                        message=saved?"Saved for this Windows account.":"Forgot the saved invite.";
+                    });
+                }
+            }catch(IOException|RuntimeException ex){
+                post(ticket,phone->{
+                    message=job==Job.LOAD?"Unable to open. Paste a new invite.":job==Job.SAVE?"Could not save this invite.":"Could not remove this invite.";
+                    checked=false;savedCheck=null;
+                });
+            }
+        });
     }
     private void scan(){
         if(closed||busy!=Job.NONE||hosting)return;
@@ -112,19 +184,28 @@ final class NetworkUI implements AutoCloseable {
         return p.net.online||!"Offline".equals(p.net.status);
     }
     private void connect(Phone p,PrivateHost.Invite invite){
+        entered=remote?invite:null;
+        currentSaved=fromSaved;
         clearReview();
         message="";
         endpoint=invite.host()+":"+invite.port();
+        hostPin=hosting?invite.pin():"";
         p.input="";
         p.inputs.remove("token");
         p.net.connect(invite.host(),invite.port(),invite.token(),invite.pin());
+        joinedEpoch=p.net.accountEpoch;
     }
     private void paste(Phone p){
-        if(closed||hosting||busy!=Job.NONE||connected(p))return;
+        if(closed||hosting||busy!=Job.NONE||connected(p)||!inView(p))return;
         clearReview();
         message="";
         try{
-            review=PrivateHost.parse(p.clipboard.get(),p.net.me);
+            String code=p.clipboard.get();
+            if(code!=null&&code.strip().startsWith("pocket-tls1|")){
+                var parsed=RelayInvite.parse(code,p.net.me);
+                review=new PrivateHost.Invite(parsed.host(),parsed.port(),parsed.name(),parsed.token(),parsed.pin());
+                remote=true;
+            }else review=PrivateHost.parse(code,p.net.me);
             expires=System.nanoTime()+60_000_000_000L;
         }catch(IOException ex){
             message="Use a valid invite for "+p.net.me+".";
@@ -176,8 +257,8 @@ final class NetworkUI implements AutoCloseable {
         invalidate();
         clearReview();
         copyConsent=0;
-        hosting=hostTab=false;
-        endpoint=message="";
+        hosting=hostTab=false;entered=null;currentSaved=false;checked=false;savedCheck=null;
+        endpoint=message=hostPin="";
         addresses=List.of();selected=0;
         if(p.input.equals("guest"))p.input="";
         p.inputs.remove("guest");
@@ -193,24 +274,31 @@ final class NetworkUI implements AutoCloseable {
     }
     @Override public void close(){
         if(closed)return;
-        closed=true;
+        closed=true;entered=null;
         invalidate();clearReview();copyConsent=0;
         worker.execute(this::stopServer);
         worker.shutdown();
     }
 
     void draw(Phone p){
+        checkDisk(p);
         p.title("Wi-Fi");
         account(p);
         p.row(164,"Windows Wi-Fi","Open settings",()->p.openWifi.run());
         if(busy==Job.STOP||busy==Job.START)starting(p);
+        else if(busy==Job.LOAD||busy==Job.SAVE||busy==Job.FORGET){
+            p.mid(busy==Job.LOAD?"Opening saved invite…":busy==Job.SAVE?"Saving invite…":"Removing invite…",180,329,-16,p.ink);
+        }
+        else if(prompt!=Job.NONE)confirmDisk(p);
         else if(review!=null)confirmJoin(p);
         else if(hosting)hosted(p);
         else if(connected(p))connectedCard(p);
         else choose(p);
         if(!message.isEmpty())p.mid(p.fit(message,322,13),180,539,13,p.sub);
-        if(busy==Job.NONE&&review==null&&guest.isEmpty())
-            p.row(563,"Advanced","Manual relay",()->p.open("Network"));
+        if(busy==Job.NONE&&review==null&&guest.isEmpty()&&prompt==Job.NONE&&!showPin&&!confirmStop){
+            if(hosting)p.row(563,"Host fingerprint","Compare",()->{showPin=true;p.input="";message="";});
+            else p.row(563,"Advanced","Manual relay",()->p.open("Network"));
+        }
     }
     private void account(Phone p){
         p.rect(15,83,330,70,17,p.tile);
@@ -225,6 +313,10 @@ final class NetworkUI implements AutoCloseable {
         String digits=p.net.number;
         p.text(p.fit(p.net.me,160,-17),79,106,-17,p.ink);
         p.text(digits.length()==7?"My number  "+Phone.formatNumber(digits):"Pocket network",79,130,14,p.sub);
+        if(digits.length()==7){
+            p.right("Copy",328,130,-13,p.accent);
+            p.hit(243,115,100,36,()->{if(digits.equals(p.net.number))p.copyNumber();});
+        }
         String state=p.net.online?"Connected":hosting?"Hosting":connected(p)?"Relay":"Offline";
         int color=p.net.online?0x138d55:p.sub;
         int width=p.width(state,-12)+18;
@@ -247,11 +339,16 @@ final class NetworkUI implements AutoCloseable {
             p.text("Only join relays run by trusted friends.",31,340,-14,RED);
             p.text("The host may see your IP address.",31,361,14,p.sub);
             p.text("The host can read chats and call data.",31,382,14,p.sub);
-            p.button("Paste invite",30,407,300,43,BLUE,()->paste(p));
-            p.mid("Use a private invite for your exact username.",180,472,13,p.sub);
-            p.mid("Clipboard history may keep a copy.",180,491,13,p.sub);
+            p.button("Paste invite",30,401,300,43,BLUE,()->paste(p));
+            if(saved){
+                p.button("Saved network",30,451,203,39,0x167956,()->disk(p,Job.LOAD));
+                p.mid("Forget",284,470,-14,RED);
+                p.hit(239,450,94,41,()->ask(p,Job.FORGET));
+            }else p.mid("Use an invite for your exact player name.",180,473,13,p.sub);
+            p.mid("Clipboard history may keep a copy.",180,503,12,p.sub);
         }else{
-            p.text("Private LAN address",31,310,-17,p.ink);
+            boolean vpn=!addresses.isEmpty()&&PrivateHost.overlay(addresses.get(selected));
+            p.text(vpn?"Private VPN address":"LAN or private VPN",31,310,-17,p.ink);
             p.right("Refresh",329,310,-14,p.accent);
             p.hit(249,286,94,45,this::scan);
             p.rect(29,333,302,44,12,p.paper);
@@ -267,9 +364,9 @@ final class NetworkUI implements AutoCloseable {
             }
             p.text("Only invite trusted friends.",31,400,-14,RED);
             p.text("The host can read messages and call data.",31,421,14,p.sub);
-            p.text("Guests may see your IP address.",31,442,14,p.sub);
+            p.text(vpn?"Use only your trusted VPN adapter.":"Guests may see your IP address.",31,442,14,p.sub);
             if(!addresses.isEmpty()&&busy==Job.NONE)
-                p.button("Start hosting",30,459,300,43,BLUE,()->start(p));
+                p.button(vpn?"Host on private VPN":"Start hosting",30,459,300,43,BLUE,()->start(p));
             else p.mid("Select an address to host",180,480,-14,p.sub);
         }
     }
@@ -277,37 +374,76 @@ final class NetworkUI implements AutoCloseable {
         p.text(label,31,y,14,p.sub);
         p.right(p.fit(value,212,-15),329,y,-15,p.ink);
     }
+    private void confirmDisk(Phone p){
+        boolean write=prompt==Job.SAVE;
+        p.rect(15,229,330,290,17,p.tile);
+        p.text(write?(saved?"Replace saved invite?":"Save this invite?"):"Forget saved invite?",31,259,-18,p.ink);
+        p.mid(write?"One saved network per profile and player.":"The local invite will be removed.",180,300,14,p.ink);
+        p.mid(write?"Protected by your Windows account.":"Your relay account will stay active.",180,327,14,p.ink);
+        p.mid(write?"Anyone using this Windows sign-in":"You will need the original invite",180,367,14,p.sub);
+        p.mid(write?"could reconnect as you.":"to sign in again.",180,387,14,p.sub);
+        p.mid(write?"Only save on a private PC.":"This won't revoke a shared invite.",180,420,-13,RED);
+        Job action=prompt;
+        p.button("Cancel",30,458,139,44,0x747480,this::clearReview);
+        p.button(write?"Save":"Forget",179,458,151,44,write?BLUE:RED,()->disk(p,action));
+    }
     private void confirmJoin(Phone p){
         p.rect(15,229,330,290,17,p.tile);
-        p.text("Review invitation",31,257,-19,p.ink);
-        pair(p,"Player",review.name(),300);
-        pair(p,"Host",review.host()+":"+review.port(),334);
-        String pin=review.pin();
-        pair(p,"Host key",pin.substring(0,8)+"…"+pin.substring(pin.length()-8),368);
-        p.text("Only join trusted friends. IP may be visible.",31,409,-13,RED);
-        p.text("They can read your chats and call data.",31,430,14,p.sub);
+        p.text(fromSaved?"Review saved network":remote?"Review internet relay":PrivateHost.overlay(review.host())?"Review VPN invitation":"Review LAN invitation",31,253,-18,p.ink);
+        pair(p,"Player",review.name(),284);
+        if(remote){
+            String host=review.host()+":"+review.port();
+            int split=Math.min(29,host.length());
+            while(split>1&&p.width(host.substring(0,split),-13)>296)split--;
+            p.text(host.substring(0,split),31,307,-13,p.ink);
+            p.text(host.substring(split),31,323,-12,p.ink);
+        }else pair(p,"Host",review.host()+":"+review.port(),312);
+        p.text("Verify the host certificate with your friend",31,345,13,p.sub);
+        fingerprint(p,review.pin(),368);
+        p.text("Only join trusted friends. IP may be visible.",31,411,-13,RED);
+        p.text("They can read your chats and call data.",31,432,14,p.sub);
         p.button("Cancel",30,458,139,44,0x747480,this::clearReview);
         p.button("Join network",179,458,151,44,BLUE,()->{
-            if(review!=null&&System.nanoTime()-expires<0&&!closed&&!connected(p))
+            if(review!=null&&inView(p)&&System.nanoTime()-expires<0&&!closed&&!connected(p))
                 connect(p,review);
         });
+    }
+    private static void fingerprint(Phone p,String pin,int y){
+        String digits=pin.toUpperCase(java.util.Locale.ROOT);
+        for(int i=0;i<8;i++)p.mid(digits.substring(i*8,i*8+8),67+(i%4)*75,y+(i/4)*18,-11,p.ink);
     }
     private void starting(Phone p){
         boolean starting=busy==Job.START;
         p.rect(15,229,330,185,17,p.tile);
         p.mid(starting?"Starting your network…":"Stopping the network…",180,269,-18,p.ink);
-        p.mid(starting?"Preparing a private LAN connection.":"Closing guest connections.",180,305,14,p.sub);
+        p.mid(starting?"Preparing a private connection.":"Closing guest connections.",180,305,14,p.sub);
         if(starting)p.button("Cancel",30,347,300,44,0x747480,()->disconnect(p));
     }
     private void hosted(Phone p){
         p.rect(15,229,330,289,17,p.tile);
         pair(p,"Hosting",endpoint,255);
         p.rect(30,278,300,1,0,p.line);
+        if(showPin){
+            p.mid("Host fingerprint",180,308,-18,p.ink);
+            fingerprint(p,hostPin,345);
+            p.mid("Compare all eight groups with your friend",180,400,14,p.sub);
+            p.mid("before they join this network.",180,419,14,p.sub);
+            p.button("Done",30,452,300,43,BLUE,this::clearReview);
+            return;
+        }
+        if(confirmStop){
+            p.mid("Stop hosting?",180,319,-18,p.ink);
+            p.mid("All guests will be disconnected.",180,355,14,p.sub);
+            p.mid("Restarting requires new invites.",180,378,14,p.sub);
+            p.button("Cancel",30,435,138,44,0x747480,this::clearReview);
+            p.button("Stop hosting",178,435,152,44,RED,()->{if(confirmStop&&hosting&&inView(p))disconnect(p);});
+            return;
+        }
         if(!guest.isEmpty()){
             p.mid("Invite "+guest+"?",180,309,-17,p.ink);
             p.mid("A new invite replaces their previous code.",180,341,14,p.sub);
             p.mid("Anyone with the code can sign in as them.",180,363,14,p.sub);
-            p.mid("Only invite trusted friends; your IP is visible.",180,385,-13,RED);
+            p.mid("Invite trusted friends. Your IP is visible.",180,385,-13,RED);
             p.button("Cancel",30,414,119,43,0x747480,this::clearReview);
             p.button("Create & copy",159,414,171,43,BLUE,()->issue(p));
             return;
@@ -318,18 +454,35 @@ final class NetworkUI implements AutoCloseable {
             p.field("guest","Exact Minecraft username",30,320,300);
             p.button("Review invite",30,376,300,43,BLUE,()->reviewGuest(p));
         }
-        p.mid("Only invite trusted friends; your IP may be visible.",180,435,-12,RED);
+        p.mid("Invite trusted friends. Your IP may be visible.",180,435,-12,RED);
         p.mid(p.net.online?"Keep Minecraft open for guests.":p.fit(p.net.status,296,13),180,454,12,p.sub);
         p.mid("Stop hosting for everyone",180,485,-15,RED);
-        p.hit(16,461,328,50,()->disconnect(p));
+        if(busy==Job.NONE)p.hit(16,461,328,50,()->{confirmStop=true;message="";p.input="";});
+    }
+    static String[] guidance(String status){
+        if(status.startsWith("TLS failed"))return new String[]{"Verify the host key with your friend.","Use a fresh invite if it changed."};
+        if(status.startsWith("Invalid account"))return new String[]{"Ask the host for a current invite.","Check your exact player name."};
+        if(status.startsWith("Account already"))return new String[]{"This account is already in use.","Sign out on your other device."};
+        if(status.startsWith("Relay host not"))return new String[]{"Check the relay name and connection.","The phone will keep trying."};
+        if(status.equals("Connecting")||status.equals("Syncing"))return new String[]{"Connecting to your relay…","Keep the host online."};
+        return new String[]{"Check the host is still online.","Join the same private LAN or VPN."};
     }
     private void connectedCard(Phone p){
-        p.rect(15,229,330,251,17,p.tile);
+        p.rect(15,229,330,286,17,p.tile);
         p.text(p.net.online?"Connected to Pocket":"Relay status",31,258,-18,p.ink);
         pair(p,"Host",endpoint.isEmpty()?p.get("host"):endpoint,303);
-        p.mid(p.fit(p.net.status,298,14),180,342,14,p.sub);
-        p.mid("The host can read chats and call data.",180,369,14,p.sub);
-        p.mid("The host may see your IP address.",180,390,-13,RED);
-        p.button("Disconnect",30,414,300,44,RED,()->disconnect(p));
+        p.mid(p.fit(p.net.status,298,14),180,337,14,p.sub);
+        if(p.net.online){
+            p.mid("The host can read chats and call data.",180,364,14,p.sub);
+            p.mid("The host may see your IP address.",180,385,-13,RED);
+            if(entered!=null&&SavedRelay.supported()&&checked){
+                if(currentSaved)p.button("Forget saved invite",30,402,300,41,0x747480,()->ask(p,Job.FORGET));
+                else p.button(saved?"Replace saved network":"Save network",30,402,300,41,BLUE,()->ask(p,Job.SAVE));
+            }else p.mid("Use Keypad to add contacts by number.",180,420,14,p.ink);
+        }else{
+            String[] guide=guidance(p.net.status);
+            p.mid(guide[0],180,375,-14,p.ink);p.mid(guide[1],180,396,13,p.sub);
+        }
+        p.button(p.net.online?"Disconnect":"Back to setup",30,456,300,43,RED,()->disconnect(p));
     }
 }

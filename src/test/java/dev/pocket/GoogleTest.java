@@ -8,11 +8,16 @@ public class GoogleTest {
     static int checks;
     static void check(boolean ok,String s){if(!ok)throw new AssertionError(s);checks++;}
     static class Fake implements GoogleView.View{
+        int back;public void back(){back++;}
         URI requested;boolean closed,challenge;int x,y,zoom,key;double wheel;String typed="";
         public void search(URI uri){requested=uri;}
         public void click(int x,int y){this.x=x;this.y=y;}
         public void scroll(double n){wheel=n;}
-        public BufferedImage frame(){return requested==null?null:new BufferedImage(360,450,BufferedImage.TYPE_INT_RGB);}
+        boolean dead;
+        int refreshes;
+        public boolean failed(){return dead;}
+        public void reload(){refreshes++;}
+        public BufferedImage frame(){return dead||requested==null?null:new BufferedImage(360,450,BufferedImage.TYPE_INT_RGB);}
         public String status(){return challenge?"Google requests human verification":"";}
         public void text(String value){typed+=value;}
         public void key(int k,boolean ctrl,String paste){key=k;}
@@ -37,6 +42,8 @@ public class GoogleTest {
             p.type("fixture text");p.key(259,false,"");
             check(mock.typed.equals("fixture text")&&mock.key==259,"clicked webpage receives explicit text and edit keys");
             tap(p,329,54);check(mock.zoom==1,"zoom control");
+            tap(p,196,54);check(mock.refreshes==1,"reload Google page");
+            tap(p,132,54);check(mock.back==1&&p.page.equals("Google"),"back within Google");
             final URI[] opened={null};p.openWeb=u->opened[0]=u;
             mock.challenge=true;
             tap(p,180,399);check(p.google.confirmRemember&&!p.google.remember(p)&&opened[0]==null,"prominent verification opens dedicated consent, not personal browser");
@@ -48,7 +55,10 @@ public class GoogleTest {
             while(p.google.busy&&System.nanoTime()<verifyEnd)Thread.sleep(20);
             check(!p.google.busy&&mock.requested.equals(verified.get())&&p.google.remember(p),"explicit consent opens isolated full-size browser with same query");
             draw(p);check(after.requested.equals(mock.requested),"resume search automatically when returning to active app");
-            p.home();check(mock.closed&&after.closed,"leave shuts down private browser");
+            after.dead=true;
+            Fake fresh=new Fake();p.google.rememberedFactory=root->fresh;
+            tap(p,178,483);check(after.closed&&fresh.requested.equals(mock.requested),"replace failed worker and retry Google search");
+            p.home();check(mock.closed&&after.closed&&fresh.closed,"leave shuts down private browser");
             tap(p,180,517);p.type("Google");tap(p,59,130);check(p.page.equals("Google"),"installed app found in launcher search");
         }
         try(Phone p=new Phone(dir,"Alex")){

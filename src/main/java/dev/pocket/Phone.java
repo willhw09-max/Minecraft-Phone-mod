@@ -11,7 +11,7 @@ import java.util.function.*;
 
 /** Retained, world-independent phone. All interaction and layout are on the client thread. */
 final class Phone extends Display implements AutoCloseable {
-    static final String[] APPS={"FaceTime","Phone","Contacts","Craftle","Checkers","Chess","Fence Wars","Flappy Cluck","Shipwrecked","Slime Trail","Clock","Pixel Paddle","Camera","Library","8 Block Pool","Stone Paper Scissors","Google","Maps","Snap","Notes","Weather","Music","YouTube","Assistant"};
+    static final String[] APPS={"FaceTime","Phone","Contacts","Craftle","Checkers","Chess","Fence Wars","Flappy Cluck","Shipwrecked","Slime Trail","Clock","Pixel Paddle","Camera","Library","8 Block Pool","Stone Paper Scissors","Google","Maps","Snap","Notes","Weather","Music","YouTube","Assistant","Game Center","Arcade","AirDrop","Find My","Wallet","Files","Voice Memos","Compass","Calendar","Shortcuts","Health","Circle","Widgets"};
     static final List<String> OPTIONAL_APPS=List.of("Google","Maps","Snap","Notes","Weather","Music","YouTube","Assistant");
     static final String[] DOCK={"App Store","Settings","Messages","Rail Runners"};
     static final int[] CASES={0xd5333e,0x23c9de,0x363740,0xffc22e,0xad85ef,0x58c994};
@@ -35,15 +35,28 @@ final class Phone extends Display implements AutoCloseable {
         if(density==scale)return;
         handset.reset();density=scale;
         portrait=landscape=body=side=alert=null;
-        portrait=canvas(360*scale,640*scale);landscape=canvas(640*scale,360*scale);
-        body=canvas(396*scale,680*scale);side=canvas(680*scale,396*scale);alert=canvas(360*scale,70*scale);
+        portrait=canvas(360*scale,640*scale);paintedPage="";
+        body=canvas(396*scale,680*scale);alert=canvas(360*scale,70*scale);
     }
     final Album album;
+    final PhotoShare photoShare=new PhotoShare();
+    final Drafts drafts=new Drafts();
+    final Alerts alerts=new Alerts();
+    private String paintedCall="";
+    String paintedPage="";
+    private boolean paintedAlarm;
+    private long paintedAccount;
     final PhotoAlbums photoAlbums;
     final VideoRecorder recorder;
     final VideoPlayer videoPlayer=new VideoPlayer();
     final Comms net;
     final Games games=new Games();
+    final GameCenter center=new GameCenter();
+    final ArcadeHub arcade=new ArcadeHub();
+    final PhoneShell shell=new PhoneShell();
+    final Utilities tools=new Utilities();
+    final Circle circle=new Circle();
+    final AirPipe drop=new AirPipe();
     final Motion motion=new Motion();
     boolean lowering,reverse;
     long noticeStart;
@@ -64,6 +77,7 @@ final class Phone extends Display implements AutoCloseable {
     String page="Lock",peer="",input="",note="",sender="",target="",match="",challenger="",selectedGame="",photoOrigin="";
     long noteUntil,lastRing,transition,wake=System.currentTimeMillis(),now=wake,stopStart,stopPast,timerEnd,shutter,flash;
     int homePage,scroll,limit,caseRgb,zoom=1,filter,delay,volume,ring;
+    Comms.Retry retryPrompt;
     boolean sharePosition,outbound,selfie,ready=true,alarm,focused,select,dragging;
     volatile BufferedImage frame;
     boolean directPreview,requestPhoto;
@@ -77,9 +91,14 @@ final class Phone extends Display implements AutoCloseable {
     Supplier<String> location=()->"";
     Phone(Path path,String name){
         album=new Album(path);photoAlbums=new PhotoAlbums(album);music=new MusicUI(path.resolve("music")); recorder=new VideoRecorder(path.resolve("videos"));net=new Comms(name);density(album.yes("standard")?1:2);
-        quality.load(this);
+        quality.load(this);shell.arm(this);
         caseRgb=number("case",CASES[0]);volume=Math.clamp(number("volume",3),0,4);ring=Math.floorMod(number("ring",0),3);
         inputs.put("host",album.get("host","127.0.0.1")); inputs.put("port",album.get("port","24751"));inputs.put("pin",album.get("pin",""));
+        net.mediaPacket=drop::offer;
+        games.finished=(game,score,won,player)->center.record(this,game,score,won,player);
+        games.readStat=key->number("play."+key,0);
+        games.writeStat=(key,value)->album.set("play."+key,value);
+        games.share=text->center.share(this,text);
         games.publish=data->{if(!games.friend.isEmpty())net.game(games.friend,data);};
     }
     int number(String key,int fallback){try{return Integer.parseInt(album.get(key,""));}catch(NumberFormatException e){return fallback;}}
@@ -123,6 +142,7 @@ final class Phone extends Display implements AutoCloseable {
     }
     void openCallWebcam(){
         if(!page.equals("Call")||!net.active||!net.video||!webcamCall.isEmpty())return;
+        if(!Webcam.available()){info("Use Game video on Minecraft 1.21.11");return;}
         stopCallGameCamera();open("Webcam");
     }
     boolean webcamValid(){
@@ -164,12 +184,13 @@ final class Phone extends Display implements AutoCloseable {
         button("Cancel",104,566,152,40,0x6d7485,this::back);
     }
     boolean quiet(){return album.yes("quiet");}
-    void ping(int n){if(volume>0)sound.accept(n);}
+    void ping(int n){if(volume>0&&(n!=2||!album.yes("alerts.silent")))sound.accept(n);}
     void info(String msg){notify("",msg,"");}
     void notify(String from,String msg,String link){
         note=msg;sender=from;target=link;noticeStart=now;noteUntil=now+3400;
     }
     void away(long elapsedNanos){
+        shell.hide(this);tools.suspend(this);drop.cancel();circle.tick(this,false);
         // Keep relay history and allow a short world transfer without transmitting any media.
         assistant.onHide();photoAlbums.lockIfPrivate(this);youtube.close();music.close();maps.suspend();snap.leave(this);videoPlayer.pause();focused=lowering=false;shutter=0;frame=null;endWebcam();google.close();if(page.equals("Camera"))CameraUI.leave(this);
         net.presence(false,caseRgb);
@@ -179,29 +200,39 @@ final class Phone extends Display implements AutoCloseable {
         if(net.outgoing||net.incoming||(net.active&&elapsedNanos>60_000_000_000L))net.hangup();
     }
     void tick(double dt,boolean focus){
-        now=System.currentTimeMillis();focused=focus;if(!focus||alarm||net.incoming)photoAlbums.lockIfPrivate(this);photoAlbums.tick(this);assistant.tick();snap.tick(this,focus);if(page.equals("Music")&&(!focus||alarm||net.incoming))music.pause();if(page.equals("Video")&&(!focus||alarm||net.incoming))videoPlayer.pause();
+        now=System.currentTimeMillis();focused=focus;drafts.sync(this);if(!focus||alarm||net.incoming)photoShare.reset();if(!focus||alarm||net.incoming)photoAlbums.lockIfPrivate(this);photoAlbums.tick(this);assistant.tick();snap.tick(this,focus);if(page.equals("Music")&&(!focus||alarm||net.incoming))music.pause();if(page.equals("Video")&&(!focus||alarm||net.incoming))videoPlayer.pause();
+        if(recorder.withMic()&&(!focus||calling()||net.recording||net.mic||tools.recording()))recorder.stop();
+        shell.tick(this,focus);tools.tick(this,focus);center.tick(this);drop.tick(this);circle.tick(this,focus);
         VideoRecorder.Result recorded=recorder.poll();
         if(recorded!=null){
             if(recorded.path()!=null)info(recorded.error().isEmpty()?"Video saved to Library":"Video saved - "+recorded.error());
             else info(recorded.error().isEmpty()?"No video saved":recorded.error());
         }
-        networkUI.tick(this);syncCallCamera();
+        networkUI.tick(this);drafts.sync(this);syncCallCamera();
         if(!webcamCall.isEmpty()&&(!focus||!webcamValid()))endWebcam();
         if(page.equals("Webcam")&&(!net.active||!net.video))back();
         if(dt>0)advanceGame(dt,focus);
         if(!album.error.isEmpty()){info(album.error);album.error="";}
         if(timerEnd!=0&&now>=timerEnd){alarm=true;timerEnd=0;}
         if(shutter!=0&&now>=shutter){shutter=0;if(page.equals("Camera")&&(focus||lowering))snap();}
-        if((alarm||net.incoming&&!quiet())&&now-lastRing>1750){lastRing=now;ping(4+ring);}
+        if((alarm||net.incoming&&!quiet())&&now-lastRing>1750){lastRing=now;ping(4+(alarm?ring:ContactStyle.ring(this,net.caller)));}
         if((!focus||net.incoming||alarm)&&net.recording)net.cancelNote();
         if(page.equals("Call")&&!calling()&&now-transition>550)back();
         if(net.outgoing&&!outbound){noteUntil=0;open("Call");}
         outbound=net.outgoing;
+        var reconnect=net.reconnectOffer();
+        if(reconnect==null&&retryPrompt!=null){
+            retryPrompt=null;if(target.equals("Redial"))noteUntil=0;
+        }else if(reconnect!=null&&retryPrompt!=reconnect&&focus&&!alarm&&!calling()&&!shell.guarded(this)&&!page.equals("Lock")&&now>=noteUntil){
+            retryPrompt=reconnect;notify(reconnect.peer(),"Reconnected · Tap to call back","Redial");noteUntil=now+6500;
+        }
         for(int i=0;i<40;i++){
             var event=net.events.poll();if(event==null)break;
             String a=event.from(),d=event.text();
             switch(event.type()){
+                case "ack" -> drafts.ack(this,a,d);
                 case "message" -> {
+                    if(!net.online||!net.contacts.contains(a)||net.blocked.contains(a))break;
                     if(focus&&page.equals("Thread")&&peer.equals(a)){net.read(a);scroll=0;}
                     else if(!quiet()&&!a.equals(net.me)){notify(a,d,"Thread");ping(2);}
                 }
@@ -209,36 +240,61 @@ final class Phone extends Display implements AutoCloseable {
                 case "request" -> {if(!quiet()){notify(a,d,"Contacts");ping(2);}}
                 case "status" -> {if(!d.equals("Connected")||!calling())notify(a,d,"");}
                 case "game" -> {
-                    if(d.startsWith("INVITE:")){
+                    if(!net.online||!net.contacts.contains(a)||net.blocked.contains(a))break;
+                    if(d.startsWith("ARCADE:"))arcade.receive(this,a,d.substring(7));
+                    else if(d.startsWith("GC:"))center.receive(this,a,d.substring(3));
+                    else if(d.startsWith("C19:"))circle.receive(this,a,d.substring(4));
+                    else if(d.startsWith("INVITE:")){
                         String[] parts=d.split(":",3);
-                        if(parts.length==3&&titles.contains(parts[1])){
+                        if(parts.length==3&&titles.contains(parts[1])&&parts[2].matches("[a-z0-9]{1,13}")&&net.online&&net.present.contains(a)){
+                            if(!match.isEmpty()&&(!challenger.equals(a)||!match.equals(d)))clearInvitation(true);
                             match=d;challenger=a;selectedGame=parts[1];
                             if(!quiet()){notify(a,"Play "+selectedGame+"?","Invitation");ping(2);}
                         }
                     }else{
+                        if(d.startsWith("QUIT:")&&a.equals(challenger)&&match.equals("INVITE:"+selectedGame+":"+d.substring(5)))
+                            clearInvitation(false);
                         String previous=games.friend;
                         try{games.friend=a;games.receive(d);}finally{games.friend=previous;}
                     }
                 }
             }
         }
+        if(!match.isEmpty()&&(!net.online||!net.present.contains(challenger)))clearInvitation(false);
+        games.checkPeers(net.online,net.present,net.accountEpoch);
+    }
+    void clearInvitation(boolean decline){
+        if(decline&&!match.isEmpty()&&net.online&&net.present.contains(challenger))
+            net.game(challenger,"QUIT:"+match.substring(match.lastIndexOf(':')+1));
+        match=challenger=selectedGame="";
+        if(target.equals("Invitation"))noteUntil=0;
     }
     boolean plays(boolean focus){
-        return game()&&(focus||lowering&&heldPlay())&&!net.incoming&&!alarm;
+        return (game()||page.equals("Arcade"))&&(focus||lowering&&heldPlay())&&!net.incoming&&!alarm;
     }
     void advanceGame(double dt,boolean focus){
         if(!plays(focus)||dt<=0)return;
+        if(page.equals("Arcade")){arcade.tick(this,dt);return;}
         games.tick(dt);int snd=games.pollSound();if(snd!=0)ping(snd);
         if(games.current.done&&games.current.best>number("best."+page,0))album.set("best."+page,games.current.best);
     }
     void remember(){
-        if((Arrays.asList(APPS).contains(page)||Arrays.asList(DOCK).contains(page))&&!page.equals("Camera")&&!Set.of("Library","Snap","YouTube","Google","Assistant").contains(page)){
+        if(!page.equals(paintedPage))return;
+        if((Arrays.asList(APPS).contains(page)||Arrays.asList(DOCK).contains(page))&&!page.equals("Camera")&&!Set.of("Library","Snap","YouTube","Google","Assistant","AirDrop","Find My","Circle","Wallet","Voice Memos","Calendar","Files","Game Center","Thread","Messages","Contacts","Health","Shortcuts","Widgets").contains(page)){
             recent.remove(page);recent.putFirst(page,resized(wide()?landscape:portrait,wide()?224:126,wide()?126:224));
             if(recent.size()>10)recent.pollLastEntry();
         }
     }
     void go(String name){
         if(name.equals(page))return;
+        if(shell.guarded(this)&&!name.equals("Lock")&&!name.equals("Passcode")){shell.unlock(this);return;}
+        if(page.equals("Arcade"))arcade.leave(this);
+        if(page.equals("Photo"))PhotoEditor.leave(this);
+        shell.leave(this,name);tools.leave(this,name);center.leave(this,name);circle.leave(this,name);
+        if(page.equals("Wi-Fi"))networkUI.leave();
+        alerts.leave(this,name);
+        photoShare.leaving(page,name);
+        if(page.equals("Call"))CallUI.leave(this);
         // Camera sharing is scoped to the call screen, just like physical webcam sharing.
         if(page.equals("Call")&&webcamCall.isEmpty())stopCallGameCamera();
         photoAlbums.leaving(this,name);
@@ -270,6 +326,8 @@ final class Phone extends Display implements AutoCloseable {
     }
     void open(String name){openAs(name,peer);}
     void openAs(String name,String address){
+        drafts.sync(this);
+        if(shell.guarded(this)&&!name.equals("Passcode")){shell.unlock(this);return;}
         if(!page.equals(name)){
             if(stack.size()>=24)stack.removeLast();
             stack.push(new Route(page,peer));peer=address;go(name);
@@ -280,13 +338,17 @@ final class Phone extends Display implements AutoCloseable {
         }
     }
     void back(){
+        if(page.equals("Arcade")&&arcade.back(this))return;
+        if(shell.back(this)||tools.back(this)||center.back(this)||circle.back(this))return;
+        if(page.equals("Wi-Fi")&&networkUI.back())return;
+        if(page.equals("Call")&&CallUI.back(this))return;
         if(page.equals("Lock"))return;
         Route route=stack.pollFirst();
         if(route==null){home();return;}
         peer=route.peer();reverse=true;try{go(route.name());}finally{reverse=false;}
     }
-    void home(){stack.clear();go("Home");}
-    void lock(){home();go("Lock");}
+    void home(){if(shell.guarded(this)){shell.unlock(this);return;}stack.clear();go("Home");}
+    void lock(){stack.clear();go("Lock");shell.arm(this);}
     void thread(String name){openAs("Thread",name);}
     void wake(){wake=System.currentTimeMillis();}
     String get(String key){return inputs.getOrDefault(key,"");}
@@ -294,7 +356,7 @@ final class Phone extends Display implements AutoCloseable {
         if(input.equals("host")||input.equals("port")||input.equals("pin"))inputs.remove("token");
     }
     void type(String add){
-        if(input.isEmpty()||net.incoming||alarm)return;
+        if(input.isEmpty()||net.incoming||alarm||shell.guarded(this))return;
         if(page.equals("Google")&&input.equals("google.web")){google.text(add);return;}
         if(page.equals("YouTube")&&input.equals("youtube.web")){youtube.text(add);return;}
         clearTokenOnEdit();
@@ -302,11 +364,13 @@ final class Phone extends Display implements AutoCloseable {
         String value=(select?"":get(input))+add.replaceAll("\\p{Cntrl}","");
         select=false;
         int max=input.equals("assistant.query")?700:input.equals("assistant.port")?5:input.equals("notes.title")?80:input.equals("notes.body")?1200:input.startsWith("chat.")?480:input.equals("digits")?7:input.equals("username")||input.equals("guest")?16:input.equals("port")?5:180;
-        if(value.length()>max)value=value.substring(0,max);
+        if(value.length()>max)value=value.substring(0,Character.isHighSurrogate(value.charAt(max-1))?max-1:max);
         inputs.put(input,value);if(input.startsWith("chat."))net.typing(peer);else if(input.equals("search")||input.equals("assistant.command"))scroll=0;
     }
     void key(int key,boolean ctrl,String paste){
         if(net.incoming||alarm)return;
+        if(shell.key(this,key,ctrl,paste))return;
+        if(page.equals("Arcade")){arcade.key(this,key);return;}
         if(page.equals("Google")&&input.equals("google.web")){google.key(key,ctrl,paste);return;}
         if(page.equals("YouTube")&&input.equals("youtube.web")){youtube.key(key,ctrl,paste);return;}
         if(key==258){if(!page.equals("Lock")){if(page.equals("Recent"))back();else open("Recent");}return;}
@@ -317,7 +381,7 @@ final class Phone extends Display implements AutoCloseable {
         if(key==32&&page.equals("Video")){videoPlayer.toggle();return;}
         if(input.isEmpty())return;
         if(ctrl&&key==65)select=true;
-        else if(ctrl&&key==86)type(paste);
+        else if(ctrl&&key==86){if(input.equals("digits"))pasteNumber(paste);else type(paste);}
         else if(key==259){clearTokenOnEdit();
             String v=get(input);
             inputs.put(input,select||v.isEmpty()?"":v.substring(0,v.offsetByCodePoints(v.length(),-1)));select=false;
@@ -339,7 +403,9 @@ final class Phone extends Display implements AutoCloseable {
         }
     }
     void click(int x,int y,int button){
+        if(!page.equals(paintedPage)||paintedAlarm!=alarm||paintedAccount!=net.accountEpoch||!paintedCall.equals(overlayCall())){ready=false;dragging=false;return;}
         if(!ready||(!net.incoming&&!alarm&&motion.running(System.currentTimeMillis()-transition)&&System.currentTimeMillis()-transition<112))return;
+        if(shell.press(this,x,y,button))return;
         if(button==1&&!game()){if(!net.incoming&&!alarm)back();return;}
         for(int i=hits.size()-1;i>=0;i--){
             Hit z=hits.get(i);
@@ -348,30 +414,50 @@ final class Phone extends Display implements AutoCloseable {
         if(page.equals("Maps")&&!net.incoming&&!alarm&&maps.click(this,x,y))return;
         if(page.equals("YouTube")&&!net.incoming&&!alarm&&youtube.click(this,x,y))return;
         if(page.equals("Google")&&!net.incoming&&!alarm&&google.click(this,x,y))return;
+        if(page.equals("Arcade")&&!net.incoming&&!alarm){dragging=true;arcade.click(this,x,y,button);return;}
         if(game()&&!net.incoming&&!alarm){dragging=true;games.click(x,y,button);}
         else if(page.equals("Lock")&&!net.incoming&&!alarm)home();
     }
-    void drag(int x,int y){if(game()&&dragging&&!net.incoming&&!alarm)games.drag(x,y);}
-    void release(int x,int y){if(dragging&&game()&&!net.incoming&&!alarm)games.release(x,y);dragging=false;}
-    void scroll(double n){if(page.equals("Home")&&!net.incoming&&!alarm){int pages=Math.max(1,((int)Arrays.stream(APPS).filter(this::installed).count()+19)/20);if(n!=0)homePage=Math.clamp(homePage+(n<0?1:-1),0,pages-1);return;}if(page.equals("YouTube")&&!net.incoming&&!alarm){youtube.scroll(n);return;}if(page.equals("Google")&&!net.incoming&&!alarm){google.scroll(n);return;}scroll=Math.clamp(scroll+(int)(n*(page.equals("Thread")?42:-42)),0,limit);}
+    void drag(int x,int y){if(shell.drag(this,x,y))return;if(page.equals("Arcade")&&dragging&&!net.incoming&&!alarm)arcade.drag(this,x,y);if(game()&&dragging&&!net.incoming&&!alarm)games.drag(x,y);}
+    void release(int x,int y){if(shell.release(this,x,y))return;if(page.equals("Arcade")&&dragging&&!net.incoming&&!alarm)arcade.release(this,x,y);if(dragging&&game()&&!net.incoming&&!alarm)games.release(x,y);dragging=false;}
+    void scroll(double n){if(page.equals("Home")&&!net.incoming&&!alarm){int pages=Math.max(1,((int)shell.apps(this).size()+19)/20);if(n!=0)homePage=Math.clamp(homePage+(n<0?1:-1),0,pages-1);return;}if(page.equals("YouTube")&&!net.incoming&&!alarm){youtube.scroll(n);return;}if(page.equals("Google")&&!net.incoming&&!alarm){google.scroll(n);return;}scroll=Math.clamp(scroll+(int)(n*(page.equals("Thread")?42:-42)),0,limit);}
     BufferedImage wall(){String name=album.get("wall",WALLS[0]);return name.equals("Custom")?(album.custom==null?art(WALLS[0]):album.custom):art(name);}
-    String clock(){return LocalTime.now().format(SHORT);}
+    static final DateTimeFormatter DAYTIME=DateTimeFormatter.ofPattern("HH:mm",Locale.ENGLISH);
+    DateTimeFormatter timeStyle(){return album.yes("clock24")?DAYTIME:SHORT;}
+    String clock(){return LocalTime.now().format(timeStyle());}
     static String duration(long t){long s=Math.max(t,0)/1000;return "%02d:%02d".formatted(s/60,s%60);}
     int unread(String p){return (int)net.messages(p).stream().filter(m->m.from().equals(p)&&!m.read()).count();}
     int unread(){return net.contacts.stream().mapToInt(this::unread).sum();}
-    BufferedImage render(){
-        now=System.currentTimeMillis();boolean wide=wide();
+    private String overlayCall(){return net.incoming?"ring:"+net.callId+":"+net.caller:"";}
+    BufferedImage render(){return renderAt(System.currentTimeMillis());}
+    BufferedImage renderAt(long timestamp){
+        drafts.sync(this);
+        paintedPage=page;paintedCall=overlayCall();paintedAlarm=alarm;paintedAccount=net.accountEpoch;
+        now=timestamp;boolean wide=wide();
+        if(wide&&landscape==null){landscape=canvas(640*density,360*density);side=canvas(680*density,396*density);}
+        if(!wide&&density>=3){landscape=null;side=null;}
         BufferedImage screen=wide?landscape:portrait;
         start(screen,album.yes("dark"),density);hits.clear();ready=true;
         rect(0,0,w,h,0,paper);
-        boolean glass=Set.of("Lock","Home","Search","Recent").contains(page);
-        if(glass){handset.background(this);if(!page.equals("Home"))tint(0,0,w,h,0,BLACK,page.equals("Lock")?41:132);}
-        if(game())games.draw(g,w,h,now/1000.0);
+        boolean glass=Set.of("Lock","Home","Search","Recent","Notification Center").contains(page);
+        if(glass){handset.background(this);shell.background(this);if(!page.equals("Home"))tint(0,0,w,h,0,BLACK,page.equals("Lock")?41:132);}
+        if(game()){
+            games.draw(g,w,h,now/1000.0);center.capture(this,screen);
+            if(!center.viewer().isEmpty()){tint(w/2-48,3,96,28,12,0xbb193d,230);mid("Stop live",w/2,17,-13,WHITE);hit(w/2-48,3,96,28,()->center.stop(this));}
+        }
         else switch(page){
             case "Lock" -> lockscreen();
+            case "Arcade" -> arcade.draw(this);
+            case "Game Center","Wallet" -> center.draw(this);
+            case "AirDrop","Circle","Find My" -> circle.draw(this);
+            case "Files","Voice Memos","Compass","Calendar","Shortcuts","Health" -> tools.draw(this);
+            case "Control Center","Appearance","Arrange","Widgets","Performance","Passcode","Folder","Emoji" -> shell.draw(this);
             case "Home" -> launcher();
             case "Search" -> search();
             case "Recent" -> recents();
+            case "Notifications" -> Alerts.settings(this);
+            case "Notification Center" -> alerts.center(this);
+            case "Lock Screen" -> Alerts.customize(this);
             case "Settings" -> settings();
             case "Wallpaper" -> wallpaper();
             case "Network" -> network();
@@ -401,6 +487,7 @@ final class Phone extends Display implements AutoCloseable {
             case "Videos" -> videos();
             case "Video" -> videoPlayer.draw(this);
             case "Photo" -> view();
+            case "Photo Share","Nearby Toss" -> photoShare.draw(this);
             case "Contacts","Messages","FaceTime","Phone","Invite","Share","Blocked" -> contacts();
             case "Contact" -> contact();
             case "New Contact" -> add();
@@ -408,12 +495,16 @@ final class Phone extends Display implements AutoCloseable {
             case "Play","Invitation" -> challenge();
             case "Call" -> call();
         }
-        boolean black=Set.of("Camera","Call","Photo","Video").contains(page);
+        boolean black=Set.of("Arcade","Control Center","Camera","Call","Photo","Video","Photo Share","Nearby Toss").contains(page);
         if(!game()&&!page.equals("Camera"))status(glass||black?WHITE:ink);
         else if(net.active){tint(w/2-38,h-39,76,18,9,0x008b4b,205);mid(duration(now-net.callSince),w/2,h-30,-12,WHITE);hit(w/2-38,h-40,76,20,()->open("Call"));}
         rect(w/2-60,h-10,120,5,3,glass||game()||black?WHITE:ink);
         hit(w/2-82,h-20,164,20,()->{if(page.equals("Home"))open("Recent");else home();});
-        if(banner()||page.equals("Lock")&&unread()>0){
+        shell.overlay(this);
+        if(shell.guarded(this)&&!net.incoming&&!alarm){hits.clear();hit(0,0,w,h,()->shell.unlock(this));if(page.equals("Passcode"))shell.passcode(this);}
+        else if(page.equals("Lock")&&!net.incoming&&!alarm&&(now>=noteUntil||Alerts.social(this))){
+            Alerts.stack(this);
+        }else if(banner()&&(net.incoming||alarm||!page.equals("Notification Center")||!Alerts.social(this))){
             int x=(w-340)/2,y=page.equals("Lock")?237:29;
             if(!net.incoming&&!alarm&&now<noteUntil&&!page.equals("Lock"))
                 y-=(int)(100*(1-Math.min(Motion.ease((now-noticeStart)/220.0),Motion.ease((noteUntil-now)/190.0))));
@@ -426,19 +517,21 @@ final class Phone extends Display implements AutoCloseable {
         return handset.present(this,screen,wide);
     }
     void status(int c){handset.status(this,c);}
-    boolean banner(){return net.incoming||alarm||now<noteUntil;}
+    boolean banner(){return net.incoming||alarm||!shell.guarded(this)&&now<noteUntil;}
     BufferedImage hud(){
+        drafts.sync(this);
         start(alert,true,density);g.setComposite(AlphaComposite.Clear);g.fillRect(0,0,w,h);g.setComposite(AlphaComposite.SrcOver);
         int size=hits.size();if(net.incoming){
-            tint(10,3,340,64,18,WHITE,245);person(net.caller,42,35,21);
-            text(fit(net.caller,251,-16),75,22,-16,BLACK);
+            tint(10,3,340,64,18,WHITE,245);person(shell.guarded(this)?"Phone":net.caller,42,35,21);
+            text(fit(shell.guarded(this)?"Incoming call":net.caller,251,-16),75,22,-16,BLACK);
             text(fit((net.video?"FaceTime":"Phone")+"  ·  "+hudHint,259,13),75,46,13,0x474853);
         }else if(banner())notification(10,3);else {tint(66,6,228,57,24,BLACK,225);mid((net.mic?"Mic on  ·  ":"Mic off  ·  ")+(net.active?duration(now-net.callSince):"Calling…"),180,34,-17,WHITE);}hits.subList(size,hits.size()).clear();g.dispose();return alert;
     }
     void notification(int x,int y){
         boolean inc=net.incoming;
-        String a=inc?net.caller:alarm?"Timer":now>=noteUntil?"Messages":sender.isEmpty()?"Pocket":sender;
+        String a=inc?(shell.guarded(this)?"Pocket":net.caller):alarm?"Timer":now>=noteUntil?"Messages":sender.isEmpty()?"Pocket":sender;
         String b=inc?(net.video?"FaceTime Video":"Incoming call"):alarm?"Time’s up":now>=noteUntil?unread()+" unread messages":note;
+        if(!inc&&!alarm&&now<noteUntil&&Alerts.social(this)){a=Alerts.sender(this,a);b=Alerts.preview(this,b);}
         tint(x,y,340,64,19,0x16181f,239);
         if(inc)person(a,x+34,y+32,21);else icon(alarm?"Clock":target.equals("Contacts")?"Contacts":"Messages",x+34,y+32,39);
         text(fit(a,inc?151:240,-16),x+64,y+21,-16,WHITE);text(fit(b,inc?151:alarm?149:258,14),x+64,y+43,14,0xdadce3);
@@ -449,25 +542,25 @@ final class Phone extends Display implements AutoCloseable {
             hit(x+275,y+7,53,50,()->{net.answer(true);open("Call");});
         }else if(alarm)button("Stop",x+247,y+12,79,40,RED,()->alarm=false);
         else hit(x,y,340,64,()->{
+            if(Alerts.social(this)&&!Alerts.current(this)){noteUntil=0;return;}
             if(now>=noteUntil)open("Messages");
+            else if(target.equals("Redial"))net.redial(retryPrompt);
             else if(target.equals("Thread"))thread(sender);else if(!target.isEmpty())open(target);
             noteUntil=0;
         });
     }
-    void lockscreen(){
-        g.setColor(Color.WHITE);g.setStroke(new BasicStroke(3));g.drawRoundRect(174,47,12,17,12,12);
-        rect(170,55,20,15,3,WHITE);handset.label(this,LocalDate.now().format(DATE),180,96,298,18);
-        handset.label(this,clock(),180,155,302,80);
-        for(int i=0;i<2;i++){
-            int x=i==0?51:309;tint(x-27,541,54,54,27,BLACK,134);
-            icon(i==0?"Phone":"Camera",x,568,32);String name=i==0?"Phone":"Camera";hit(x-30,538,60,60,()->open(name));
-        }
-        mid("Click to unlock",180,608,-13,WHITE);
-    }
+    void lockscreen(){alerts.lock(this);}
     boolean installed(String name){return !album.get("hide."+name,(name.equals("8 Block Pool")||name.equals("Stone Paper Scissors")||OPTIONAL_APPS.contains(name))?"true":"false").equals("true");}
     void app(String name,int x,int y,boolean dock){
         tint(x-30,y-29,60,60,13,BLACK,28);
-        icon(name,x,y,60);
+        if(name.equals("Folder")){
+            tint(x-30,y-30,60,60,15,0xb3c5e2,196);
+            int count=0;
+            for(String child:shell.all(this))if(album.yes("group."+child)){
+                icon(child,x-17+count%3*17,y-17+count/3*17,15);
+                if(++count==9)break;
+            }
+        }else icon(name,x,y,60);
         if(!dock){
             String s=name.equals("Stone Paper Scissors")?"RPS":name;
             handset.label(this,s,x,y+41,79,12);
@@ -477,7 +570,8 @@ final class Phone extends Display implements AutoCloseable {
         hit(x-36,y-34,72,dock?68:84,()->open(name));
     }
     void launcher(){
-        List<String> apps=Arrays.stream(APPS).filter(this::installed).toList();
+        tint(0,0,w,h,0,BLACK,30);
+        List<String> apps=shell.apps(this);
         int pages=Math.max(1,(apps.size()+19)/20);homePage=Math.clamp(homePage,0,pages-1);
         for(int j=homePage*20;j<Math.min(apps.size(),homePage*20+20);j++){int i=j%20;app(apps.get(j),55+(i%4)*83,97+(i/4)*85,false);}
         int i=0;
@@ -485,7 +579,7 @@ final class Phone extends Display implements AutoCloseable {
             if(homePage>0){tint(68,503,45,30,15,BLACK,115);mid("<",90,518,-20,WHITE);hit(60,495,61,44,()->homePage--);}
             if(homePage<pages-1){tint(248,503,45,30,15,BLACK,115);mid(">",270,518,-20,WHITE);hit(240,495,61,44,()->homePage++);}
         }
-        tint(140,506,80,25,13,WHITE,72);
+        tint(140,506,80,25,13,BLACK,137);
         g.setColor(Color.WHITE);g.drawOval(153,513,8,8);g.drawLine(160,520,164,524);handset.label(this,"Search",190,519,46,12);
         hit(133,499,94,36,()->open("Search"));
         handset.dock(this);
@@ -578,7 +672,8 @@ final class Phone extends Display implements AutoCloseable {
             if(port<1||port>65535)throw new NumberFormatException();
             for(String k:List.of("host","port","pin"))album.set(k,get(k).strip());
             String token=get("token");networkUI.disconnect(this);
-            input="";net.connect(get("host"),port,token,get("pin"));
+            inputs.remove("token");
+            input="";net.connect(get("host"),port,token,get("pin"));drafts.sync(this);
         }catch(NumberFormatException e){info("Enter a port from 1 to 65535");}
     }
     void clockApp(){
@@ -596,7 +691,7 @@ final class Phone extends Display implements AutoCloseable {
     void store(){
         title("App Store");text("Apps & Games",19,107,-25,ink);
         int y=134-scroll;
-        List<String> catalog=new ArrayList<>();catalog.add("Google");catalog.add(Games.TITLES[0]);catalog.add(Games.TITLES[1]);catalog.addAll(OPTIONAL_APPS.subList(1,OPTIONAL_APPS.size()));catalog.addAll(Arrays.asList(Games.TITLES).subList(2,Games.TITLES.length));
+        List<String> catalog=new ArrayList<>();catalog.add("Google");catalog.add(Games.TITLES[0]);catalog.add(Games.TITLES[1]);catalog.addAll(OPTIONAL_APPS.subList(1,OPTIONAL_APPS.size()));catalog.addAll(Arrays.asList(Games.TITLES).subList(2,Games.TITLES.length));catalog.addAll(PhoneShell.NEW);
         for(String name:catalog){
             if(y>=125&&y<567){
                 boolean has=installed(name);
@@ -618,7 +713,7 @@ final class Phone extends Display implements AutoCloseable {
         requestPhoto=false;now=System.currentTimeMillis();
         if(frame==null){info("Camera not ready");return;}
         BufferedImage result=CameraUI.shot(this);if(result==null)return;
-        album.save(result,false);flash=now+115;ping(3);
+        photoShare.capture(this,result);flash=now+115;ping(3);
     }
     void sharing(){
         rect(15,81,330,42,12,tile);
@@ -683,20 +778,7 @@ final class Phone extends Display implements AutoCloseable {
         }
         g.setClip(before);limit=Math.max(0,files.size()*step-(614-top));scroll=Math.min(limit,scroll);
     }
-    void view(){
-        rect(0,0,w,h,0,BLACK);text("‹ Back",13,49,-16,WHITE);hit(0,29,85,44,this::back);
-        if(photo!=null){
-            double s=Math.min(360.0/photo.getWidth(),466.0/photo.getHeight());
-            int a=(int)(s*photo.getWidth()),b=(int)(s*photo.getHeight());g.drawImage(photo,(360-a)/2,70+(466-b)/2,a,b,null);
-            button("Share",10,557,98,44,BLUE,()->open("Share"));
-            button("Wallpaper",116,557,128,44,0x525665,()->{album.save(photo,true);album.set("wall","Custom");home();});
-            if(!photoOrigin.isEmpty())button("Save",252,557,98,44,GREEN,()->{album.save(photo,false);photoOrigin="";info("Saved to Library");});
-            else if(album.pathOf(photo)!=null){
-                button("Albums",252,557,98,44,0x525665,()->open("Photo Albums"));
-                button("Delete",259,31,91,37,RED,()->photoAlbums.requestDelete(this,false));
-            }
-        }
-    }
+    void view(){photoShare.view(this);PhotoEditor.draw(this);}
     void request(){
         String name=get("username").strip();
         if(!Wire.name(name)||name.equalsIgnoreCase(net.me)){info("Enter a different Minecraft username");return;}
@@ -736,17 +818,39 @@ final class Phone extends Display implements AutoCloseable {
         if(who.isEmpty()){info("Send a contact request first");return;}
         dial(who,video);
     }
+    void pasteNumber(String value){
+        if(!page.equals("Keypad")||alarm||net.incoming)return;
+        if(value==null||value.length()>32||!value.strip().matches("[1-9][0-9]{2}[- ]?[0-9]{4}")){
+            info("Paste one 7-digit Pocket number");return;
+        }
+        input="digits";select=false;
+        inputs.put("digits",value.strip().replace("-","").replace(" ",""));
+    }
+    void copyNumber(){
+        String number=net.number;
+        if(!net.online||!number.matches("[1-9][0-9]{6}"))return;
+        try{copy.accept(number);info("Pocket number copied");}
+        catch(RuntimeException ex){info("Clipboard unavailable");}
+    }
     void keypad(){
         title("Keypad");
         String digits=get("digits"),name=contactByNumber();
-        mid(net.number.isEmpty()?"Connect to a numbered relay":"My number   "+formatNumber(net.number),180,87,14,sub);
-        trustedWarning(106);
-        mid(digits.isEmpty()?"Enter number":formatNumber(digits),180,151,digits.isEmpty()?25:37,digits.isEmpty()?sub:ink);
-        if(!name.isEmpty())mid(name,180,186,-16,accent);
-        else if(digits.length()==7&&!digits.equals(net.number)){
-            mid("Send contact request",180,186,-16,accent);
-            hit(67,167,226,38,()->net.requestNumber(digits));
+        if(net.number.isEmpty()){
+            mid("Set up Wi-Fi & calling",180,89,-15,accent);
+            hit(55,73,250,32,()->open("Wi-Fi"));
+        }else{
+            mid("My number   "+formatNumber(net.number)+"    Copy",180,89,-15,accent);
+            hit(55,73,250,32,this::copyNumber);
         }
+        mid("Numbers only work on the same relay.",180,116,13,sub);
+        mid(digits.isEmpty()?"Enter number":formatNumber(digits),180,150,digits.isEmpty()?25:35,digits.isEmpty()?sub:ink);
+        if(!name.isEmpty()){
+            mid(name+"  ·  "+(net.present.contains(name)?"Online":"Offline"),180,187,-15,accent);
+            hit(36,169,288,36,()->{if(net.contacts.contains(name))openAs("Contact",name);});
+        }else if(digits.length()==7&&!digits.equals(net.number)&&net.online){
+            mid("Send contact request",180,186,-16,accent);
+            hit(67,167,226,38,()->{if(digits.equals(get("digits"))&&net.online)net.requestNumber(digits);});
+        }else mid(digits.equals(net.number)&&!digits.isEmpty()?"That's your number":"Only add trusted friends. Your IP may be visible.",180,186,13,sub);
         String[] letters={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","+"};
         for(int i=0;i<10;i++){
             String digit=""+((i+1)%10);
@@ -756,6 +860,10 @@ final class Phone extends Display implements AutoCloseable {
             mid(letters[i],x,y+14,-10,ink);
             hit(x-35,y-35,70,70,()->{input="digits";type(digit);});
         }
+        mid("Paste",89,466,-15,accent);
+        hit(47,438,84,57,()->{
+            try{pasteNumber(clipboard.get());}catch(RuntimeException ex){info("Clipboard unavailable");}
+        });
         if(!digits.isEmpty()){
             mid("Delete",273,466,-15,accent);hit(230,438,88,57,()->key(259,false,""));
         }
@@ -786,7 +894,7 @@ final class Phone extends Display implements AutoCloseable {
             if(y>=start&&y<=553){
                 rect(14,y,332,52,12,tile);person(c.peer(),44,y+26,19);
                 text(c.peer(),76,y+17,-15,ink);text(fit(c.state(),171,13),76,y+36,13,sub);
-                right(Instant.ofEpochMilli(c.time()).atZone(ZoneId.systemDefault()).format(SHORT),328,y+26,14,sub);
+                right(Instant.ofEpochMilli(c.time()).atZone(ZoneId.systemDefault()).format(timeStyle()),328,y+26,14,sub);
                 hit(14,y,332,52,()->dial(c.peer(),c.video()));
             }y+=58;
         }
@@ -830,22 +938,28 @@ final class Phone extends Display implements AutoCloseable {
         dot(132,250,5,available?GREEN:0x8e8e93);mid(available?"Online":"Offline",180,250,-15,available?GREEN:sub);
         row(291,"Message","",()->thread(peer));row(345,"Call","",()->dial(peer,false));row(399,"FaceTime","",()->dial(peer,true));
         row(453,"Play together","",()->open("Play"));
-        button("Block contact",83,543,194,43,RED,()->{net.block(peer,true);home();open("Contacts");});
+        ContactStyle.chooser(this,peer,506);
+        button("Block contact",83,565,194,43,RED,()->{net.block(peer,true);home();open("Contacts");});
     }
     void challenge(){
         title(page.equals("Play")?"Play together":"Game invite");
         if(page.equals("Invitation")){
             if(match.isEmpty()){mid("No pending invitation",180,246,-17,ink);return;}
             mid(challenger+" invited you",180,176,-19,ink);icon(selectedGame,180,268,90);mid(selectedGame,180,345,-20,ink);
-            button("Join",47,420,125,42,BLUE,()->{if(!net.present.contains(challenger)){info("Player is offline");return;}
+            String invitation=match,player=challenger;
+            button("Join",47,420,125,42,BLUE,()->{
+                if(!invitation.equals(match)||!player.equals(challenger))return;
+                if(!net.present.contains(challenger)){info("Player is offline");return;}
                 open(selectedGame);
                 if(games.current instanceof Games.Versus v&&v.remote()){v.leave();v.reset();}
-                games.friend=challenger;games.receive(match);match="";});
-            button("Dismiss",186,420,125,42,0x737381,()->{match="";back();});
+                games.friend=challenger;games.receive(match);clearInvitation(false);});
+            button("Dismiss",186,420,125,42,0x737381,()->{
+                if(invitation.equals(match)&&player.equals(challenger)){clearInvitation(true);back();}
+            });
         }else{
-            text("Play with "+peer,22,125,-18,ink);int y=164;
-            for(String game:List.of("Chess","Checkers","Fence Wars","Shipwrecked","8 Block Pool","Stone Paper Scissors")){
-                row(y,game,"Open",()->{if(!net.present.contains(peer)){info("Player is offline");return;}
+            text("Play with "+peer,22,125,-18,ink);int y=164-scroll;limit=190;
+            for(String game:List.of("Chess","Checkers","Fence Wars","Shipwrecked","8 Block Pool","Stone Paper Scissors","Pixel Paddle","Flappy Cluck","Slime Trail")){
+                if(y>=132&&y<=493)row(y,game,"Open",()->{if(!net.present.contains(peer)){info("Player is offline");return;}
                     open(game);
                     if(games.current instanceof Games.Versus v&&v.remote()&&!peer.equals(v.peer)){
                         info("Leave your match with "+v.peer+" first");return;
@@ -859,7 +973,7 @@ final class Phone extends Display implements AutoCloseable {
         String id="chat."+peer;String draft=get(id).strip();
         if(draft.isEmpty())return;
         if(!net.online){info("Connect to send your draft");return;}
-        net.send(peer,draft);inputs.remove(id);scroll=0;
+        drafts.send(this);
     }
     void waveform(byte[] samples,int x,int y,int color){
         int count=samples.length/2;
@@ -886,7 +1000,7 @@ final class Phone extends Display implements AutoCloseable {
         for(int i=ms.size()-1;i>=0;i--){
             var m=ms.get(i);boolean mine=m.from().equals(net.me);int color=mine?WHITE:ink;
             if(i==ms.size()-1){
-                String time=Instant.ofEpochMilli(m.time()).atZone(ZoneId.systemDefault()).format(SHORT);
+                String time=Instant.ofEpochMilli(m.time()).atZone(ZoneId.systemDefault()).format(timeStyle());
                 right((mine?(m.read()?"Read  ":"Sent to relay  "):"")+time,338,y-7,12,sub);y-=23;
             }
             if(m.photo()!=null||m.voice()!=null){
@@ -916,9 +1030,11 @@ final class Phone extends Display implements AutoCloseable {
         button(net.recording?"Stop & send":"Voice",90,517,110,36,net.recording?RED:0x667486,()->net.record(!net.recording,peer));
         button("Play",206,517,62,36,0x667486,()->open("Play"));
         button("XYZ",274,517,70,36,0x667486,()->{String p=location.get();if(!p.isEmpty())type(" "+p);});
-        field("chat."+peer,"Message",13,566,265);button("Send",284,567,63,40,BLUE,this::send);
+        drafts.controls(this);
+        field("chat."+peer,"Message",13,566,221);
+        button(drafts.waiting(peer)?"…":"Send",284,567,63,40,drafts.waiting(peer)?sub:BLUE,this::send);
     }
     void call(){CallUI.draw(this);}
-    @Override public void close(){assistant.onHide();photoAlbums.lock(this);youtube.close();music.close();snap.leave(this);maps.suspend();videoPlayer.close();google.close();recorder.close();networkUI.close();net.close();album.close();}
+    @Override public void close(){drop.cancel();circle.close();center.close();tools.close();assistant.onHide();photoAlbums.lock(this);youtube.close();music.close();snap.leave(this);maps.suspend();videoPlayer.close();google.close();recorder.close();networkUI.close();net.close();album.close();}
 }
 

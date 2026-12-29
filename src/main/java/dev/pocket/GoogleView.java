@@ -27,6 +27,8 @@ final class GoogleView implements AutoCloseable {
         String status();
         default URI currentUrl(){return null;}
         default void back(){}
+        default void reload(){}
+        default boolean failed(){return false;}
         default void text(String value){}
         default void key(int key,boolean ctrl,String paste){}
         default void zoom(int step){}
@@ -36,7 +38,12 @@ final class GoogleView implements AutoCloseable {
     }
     static final class Browser implements View {
         static final long MS=1_000_000L;
-        final ArrayBlockingQueue<Command> commands=new ArrayBlockingQueue<>(32);
+        final ArrayBlockingQueue<Command> commands=new ArrayBlockingQueue<>(128);
+        // Invalidate old captures when replacing a page or changing its viewport.
+        final java.util.concurrent.atomic.AtomicLong generation=new java.util.concurrent.atomic.AtomicLong();
+        volatile String mainFrame="";
+        volatile long lastPaint;
+        private record Shot(long revision,long start,CDP.Request request){}
         final java.util.concurrent.atomic.AtomicInteger wheel=new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicBoolean repaint=new java.util.concurrent.atomic.AtomicBoolean();
         record Command(String method,JsonObject params){}
@@ -49,7 +56,7 @@ final class GoogleView implements AutoCloseable {
         final java.util.concurrent.atomic.AtomicReference<PushFrame> pushed=new java.util.concurrent.atomic.AtomicReference<>();
         final ArrayBlockingQueue<Integer> acknowledgments=new ArrayBlockingQueue<>(8);
         volatile boolean pushOverflow;
-        record PushFrame(String data,double scale){}
+        record PushFrame(String data,double scale,long revision){}
         record CaptureMap(int left,int top,int width,int height,double scale,double offsetX,double offsetY){
             boolean contains(int x,int y){return x>=left&&y>=top&&x<left+width&&y<top+height;}
             double x(int value){return (value-left)*WIDTH/(double)width/scale+offsetX;}
@@ -66,13 +73,22 @@ final class GoogleView implements AutoCloseable {
         Browser(){this("Google",78);}
         Browser(String service,int shotDelay){this(service,shotDelay,null);}
         Browser(String service,int shotDelay,Path rememberedRoot){
-            this.service=service;video=service.startsWith("YouTube");this.shotDelay=video?55:Math.clamp(shotDelay,75,500);
+            this.service=service;video=service.startsWith("YouTube");this.shotDelay=video?40:Math.clamp(shotDelay,75,500);
             this.rememberedRoot=rememberedRoot;
             worker=Thread.ofVirtual().name("Pocket "+service).start(this::run);
         }
-        private void queue(String method,JsonObject args){if(!closed)commands.offer(new Command(method,args));}
+        private void queue(String method,JsonObject args){
+            if(closed||failed)return;
+            if(!commands.offer(new Command(method,args)))status="Browser busy. Try the last action again.";
+            else if(status.startsWith("Browser busy"))status="";
+        }
+        public boolean failed(){return failed;}
+        public void reload(){if(frame!=null)queue("Pocket.reload",obj());}
+        private synchronized void invalidateFrame(){
+            generation.incrementAndGet();pushed.set(null);frame=null;lastPaint=0;
+        }
         public void search(URI uri){
-            if(closed)return;commands.clear();wheel.set(0);pushed.set(null);frame=null;manualZoom=false;status="Loading "+service+"...";current=uri;
+            if(closed||failed)return;synchronized(commands){commands.clear();}wheel.set(0);invalidateFrame();manualZoom=false;status="Loading "+service+"...";current=uri;
             queue("Page.navigate",obj("url",uri.toString()));
         }
         public void click(int x,int y){
@@ -94,7 +110,7 @@ final class GoogleView implements AutoCloseable {
             if(frame==null||closed||value==null)return;
             // This is only text explicitly typed/pasted by the player into a clicked page, not a DOM script.
             String safe=value.replaceAll("\\p{Cntrl}","");
-            if(safe.length()>8192)safe=safe.substring(0,8192);
+            if(safe.length()>8192)safe=safe.substring(0,Character.isHighSurrogate(safe.charAt(8191))?8191:8192);
             if(!safe.isEmpty())queue("Input.insertText",obj("text",safe));
         }
         public void key(int key,boolean ctrl,String paste){
@@ -112,7 +128,7 @@ final class GoogleView implements AutoCloseable {
         public void zoom(int step){if(frame!=null&&!closed)queue("Pocket.zoom",obj("step",Integer.signum(step)));}
         public boolean highDetail(){return detailMode;}
         public void toggleDetail(){if(!closed)queue("Pocket.quality",obj());}
-        public void close(){if(closed)return;closed=true;commands.clear();wheel.set(0);frame=null;current=null;worker.interrupt();}
+        public void close(){if(closed)return;closed=true;synchronized(commands){commands.clear();}wheel.set(0);invalidateFrame();current=null;worker.interrupt();}
         private void activity(int duration){activeUntil=Math.max(activeUntil,System.nanoTime()+duration*MS);}
         private void url(String s){
             try{
@@ -137,31 +153,35 @@ final class GoogleView implements AutoCloseable {
                     JsonObject meta=params.getAsJsonObject("metadata");double scale=visualScale;
                     if(meta!=null&&meta.has("pageScaleFactor"))scale=meta.get("pageScaleFactor").getAsDouble();
                     if(!Double.isFinite(scale)||scale<=0)scale=1;
-                    if(data.length()<=MAX_IMAGE_BASE64)pushed.set(new PushFrame(data,scale));
+                    if(data.length()<=MAX_IMAGE_BASE64)pushed.set(new PushFrame(data,scale,generation.get()));
                 }else if(method.equals("Page.frameNavigated")){
                     JsonObject f=params.getAsJsonObject("frame");
                     if(f!=null&&!f.has("parentId")){
+                        mainFrame=f.get("id").getAsString();
+                        invalidateFrame();
                         url(f.get("url").getAsString());manualZoom=false;activity(4000);fitPending=true;repaint.set(true);
                     }
                 }else if(method.equals("Page.navigatedWithinDocument")){
-                    // History is a fallback for subframe events; only top-level navigations update the displayed URL.
+                    if(!params.has("frameId")||!params.get("frameId").getAsString().equals(mainFrame))return;
+                    if(params.has("url"))url(params.get("url").getAsString());
                     activity(1500);fitPending=true;repaint.set(true);
                 }else if(method.equals("Page.loadEventFired")||method.equals("Page.domContentEventFired")){
                     activity(2200);fitPending=true;repaint.set(true);
                 }
             }catch(RuntimeException ignored){}
         }
-        private void publish(BufferedImage img,double scale){
-            if(closed)return;
+        private synchronized void publish(BufferedImage img,double scale,long revision){
+            if(closed||failed||generation.get()!=revision||img.getWidth()>CAPTURE_WIDTH||img.getHeight()>CAPTURE_HEIGHT)return;
             sourceWidth=img.getWidth();sourceHeight=img.getHeight();
             double ratio=Math.min(WIDTH/(double)img.getWidth(),HEIGHT/(double)img.getHeight());
             int width=(int)Math.round(img.getWidth()*ratio),height=(int)Math.round(img.getHeight()*ratio);
             mapping=new CaptureMap((WIDTH-width)/2,(HEIGHT-height)/2,width,height,Math.clamp(scale,0.1,5),visualOffsetX,visualOffsetY);
-            if(img.getWidth()>CAPTURE_WIDTH||img.getHeight()>CAPTURE_HEIGHT)return;
-            frame=fitFrame(img);
+            frame=fitFrame(img);lastPaint=System.nanoTime();
+            if(status.startsWith("Loading")||status.startsWith("Waiting"))status="";
         }
         private void run(){
             Path profile=null;Process process=null;CDP page=null,browser=null;SessionLease lease=null;
+            String stage="profile";
             try {
                 String executable=findBrowser();
                 if(executable==null){failed=true;status="Edge or Chrome is required for the phone web view.";return;}
@@ -172,18 +192,30 @@ final class GoogleView implements AutoCloseable {
                     if(closed)return;
                     profile=lease.prepare();
                 }
-                process=launch(executable,profile);
+                stage="startup";process=launch(executable,profile);
                 int p=awaitPort(profile,14_000);
                 if(closed)return;
                 if(p<=0)throw new IOException("Browser did not start");
                 String base="http://127.0.0.1:"+p;
-                browser=connectBrowser(base,p,profile);
+                stage="connection";browser=connectBrowser(base,p,profile);
                 browser.call("Browser.setDownloadBehavior",obj("behavior","deny"));
                 JsonArray pages=read(base+"/json/list").getAsJsonArray();
                 for(JsonElement el:pages){JsonObject target=el.getAsJsonObject();if("page".equals(target.get("type").getAsString())&&"about:blank".equals(target.get("url").getAsString())){
                     page=new CDP(localSocket(target.get("webSocketDebuggerUrl").getAsString(),p),this::event);break;
                 }}
-                if(page==null)throw new IOException("No browser page");
+                if(page==null){
+                    // A fresh profile may expose the debugger before Chromium has finished opening its first tab.
+                    for(int attempt=0;page==null&&attempt<14&&!closed;attempt++){
+                        Thread.sleep(60);
+                        for(JsonElement el:read(base+"/json/list").getAsJsonArray()){
+                            var candidate=el.getAsJsonObject();
+                            if("page".equals(candidate.get("type").getAsString())&&"about:blank".equals(candidate.get("url").getAsString())){
+                                page=new CDP(localSocket(candidate.get("webSocketDebuggerUrl").getAsString(),p),this::event);break;
+                            }
+                        }
+                    }
+                    if(page==null)throw new IOException("No browser page");
+                }
                 page.call("Page.enable",obj());
                 page.call("Emulation.setDeviceMetricsOverride",obj("width",WIDTH,"height",HEIGHT,"deviceScaleFactor",RASTER,"mobile",true,
                     "screenWidth",WIDTH,"screenHeight",HEIGHT));
@@ -194,20 +226,29 @@ final class GoogleView implements AutoCloseable {
                 // Default HD captures the native 2x surface; Fast is an explicit lower-detail compositor stream.
                 boolean pushMode=false,started=false;
                 byte[] lastCapture=null;
-                long nextHistory=0,nextCaptureFloor=0,lastPush=System.nanoTime(),nextFit=0;
+                stage="navigation";
+                long nextHistory=0,nextCaptureFloor=0,pushStarted=0,nextFit=0;
                 int missed=0;
+                Shot pendingShot=null;long awaitingPaint=0;
                 while(!closed){
                     long now=System.nanoTime();
                     boolean urgent=repaint.get()&&started;
-                    long wait=pushMode?(video?8:12):started?Math.clamp(TimeUnit.NANOSECONDS.toMillis(Math.max(nextCaptureFloor,urgent?now:nextShot)-now),1,40):100;
-                    Command action=commands.poll(wait,TimeUnit.MILLISECONDS);
+                    long wait=pushMode?(pushed.get()!=null||!acknowledgments.isEmpty()?1:video?4:10):started?Math.clamp(TimeUnit.NANOSECONDS.toMillis(Math.max(nextCaptureFloor,urgent?now:nextShot)-now),1,40):100;
+                    stage="input";
+                    if(page.disconnected||browser.disconnected){stage="connection";throw new IOException("Browser closed");}
+                    if(pendingShot!=null)wait=pendingShot.request.response.isDone()?0:3;
+                    else if(wheel.get()!=0)wait=0;
+                    // Chromium temporarily overrides surface metrics during a screenshot. Dispatch pointer and
+                    // keyboard commands only between finished captures, otherwise hit tests can target a resized page.
+                    Command action=null;
+                    if(pendingShot==null)action=commands.poll(wait,TimeUnit.MILLISECONDS);
+                    else if(wait>0)Thread.sleep(wait);
                     // Ack every frame promptly on the worker thread. Only the newest bounded frame is decoded.
                     if(pushMode){
                         Integer session;
                         while((session=acknowledgments.poll())!=null){
                             try{page.send("Page.screencastFrameAck",obj("sessionId",session),700);}
                             catch(IOException|TimeoutException|ExecutionException e){pushOverflow=true;break;}
-                            lastPush=System.nanoTime();
                         }
                         if(pushOverflow){
                             pushMode=false;try{page.call("Page.stopScreencast",obj(),700);}catch(Exception ignored){}
@@ -216,11 +257,17 @@ final class GoogleView implements AutoCloseable {
                     }
                     if(action!=null){
                         switch(action.method()){
+                            case "Pocket.reload" -> {
+                                stage="refresh";invalidateFrame();status="Loading "+service+"...";
+                                page.call("Page.reload",obj(),4500);
+                                nextFit=nextShot=nextCaptureFloor=0;fitPending=true;activity(3000);repaint.set(true);
+                            }
                             case "Pocket.back" -> {
                                 JsonObject history=page.call("Page.getNavigationHistory",obj(),1800);
                                 int index=history.get("currentIndex").getAsInt();
                                 if(index>0){
                                     var item=history.getAsJsonArray("entries").get(index-1).getAsJsonObject();
+                                    if("about:blank".equals(item.get("url").getAsString()))break;
                                     page.call("Page.navigateToHistoryEntry",obj("entryId",item.get("id").getAsInt()),3500);
                                     nextHistory=0;activity(3000);repaint.set(true);
                                 }
@@ -236,11 +283,11 @@ final class GoogleView implements AutoCloseable {
                             case "Pocket.quality" -> {
                                 if(pushMode)try{page.call("Page.stopScreencast",obj(),700);}catch(Exception ignored){}
                                 pushMode=false;pushed.set(null);acknowledgments.clear();pushOverflow=false;
-                                detailMode=!detailMode;lastCapture=null;
+                                generation.incrementAndGet();detailMode=!detailMode;lastCapture=null;
                                 if(!detailMode){
                                     try{
                                         page.call("Page.startScreencast",obj("format","jpeg","quality",78,"maxWidth",WIDTH,"maxHeight",HEIGHT,"everyNthFrame",1),1800);
-                                        pushMode=true;lastPush=System.nanoTime();
+                                        pushMode=true;pushStarted=System.nanoTime();
                                     }catch(Exception ignored){}
                                 }
                                 nextCaptureFloor=nextShot=System.nanoTime();activity(1600);repaint.set(true);
@@ -255,6 +302,7 @@ final class GoogleView implements AutoCloseable {
                                 activity(1400);repaint.set(true);
                             }
                             case "Pocket.zoom" -> {
+                                generation.incrementAndGet();pushed.set(null);nextFit=0;
                                 manualZoom=true;
                                 int step=action.params().get("step").getAsInt();
                                 double zoom=Math.clamp(visualScale*Math.pow(1.25,step),0.25,2.5);
@@ -262,29 +310,39 @@ final class GoogleView implements AutoCloseable {
                                 fitPending=true;repaint.set(true);activity(1400);
                             }
                             case "Input.insertText" -> {
-                                page.call(action.method(),action.params(),1200);activity(1400);repaint.set(true);
+                                // Coalesce queued characters without crossing an edit, click, navigation or Enter.
+                                StringBuilder text=new StringBuilder(action.params().get("text").getAsString());
+                                synchronized(commands){
+                                    while(commands.peek()!=null&&commands.peek().method().equals("Input.insertText")
+                                            &&text.length()+commands.peek().params().get("text").getAsString().length()<=8192)
+                                        text.append(commands.remove().params().get("text").getAsString());
+                                }
+                                page.call(action.method(),obj("text",text.toString()),1200);activity(1400);repaint.set(true);
                             }
                             case "Page.navigate" -> {
-                                // Skip superseded navigations already queued while the browser started.
-                                while(commands.peek()!=null&&commands.peek().method().equals("Page.navigate"))action=commands.poll();
-                                page.call("Page.navigate",action.params());
+                                // Search already clears pending commands. Never poll an unrelated input here.
+                                stage="navigation";
+                                invalidateFrame();lastCapture=null;missed=0;nextFit=nextCaptureFloor=0;
+                                JsonObject navigation=page.call("Page.navigate",action.params());
+                                if(navigation.has("errorText")&&commands.isEmpty())throw new IOException("Page failed to load");
                                 started=true;nextShot=System.nanoTime();nextHistory=0;fitPending=true;activity(4500);repaint.set(true);
                             }
                             default -> page.call(action.method(),action.params());
                         }
                     }
-                    int delta=wheel.getAndSet(0);
+                    int delta=pendingShot==null?wheel.getAndSet(0):0;
                     if(delta!=0&&started&&!closed){
                         // Burst wheel events are coalesced into one dispatch instead of blocking capture behind many stale scroll events.
                         CaptureMap m=mapping;
                         page.call("Input.dispatchMouseEvent",obj("type","mouseWheel","x",m.x(m.left()+m.width()/2),"y",m.y(m.top()+m.height()/2),"deltaX",0,"deltaY",delta),1800);
+                        if(manualZoom){fitPending=true;nextFit=0;}
                         activity(1600);repaint.set(true);
                     }
                     now=System.nanoTime();
                     // Normalize device zoom to fit the site's real layout viewport. Normal responsive pages stay at 1x;
                     // desktop-width layouts can remain naturally zoomed out. Never magnify a wide layout.
-                    if(started&&fitPending&&now>=nextFit){
-                        fitPending=false;nextFit=now+200*MS;
+                    if(pendingShot==null&&started&&fitPending&&(frame==null||now>=nextFit)){
+                        fitPending=false;nextFit=now+75*MS;
                         try{
                             JsonObject metrics=page.call("Page.getLayoutMetrics",obj(),1000);
                             JsonObject layout=metrics.getAsJsonObject("cssLayoutViewport"),visual=metrics.getAsJsonObject("cssVisualViewport");
@@ -304,61 +362,78 @@ final class GoogleView implements AutoCloseable {
                         }catch(IOException|IllegalArgumentException|TimeoutException|ExecutionException ignored){}
                     }
                     now=System.nanoTime();
-                    // Push frames appear only on paint, so quiet pages neither decode nor ask Chromium to render.
-                    if(started&&pushMode&&!closed&&commands.isEmpty()&&wheel.get()==0&&now>=nextCaptureFloor){
-                        PushFrame latest=pushed.getAndSet(null);
-                        if(latest!=null){
-                            try{
-                                BufferedImage img=decode(Base64.getDecoder().decode(latest.data()));
-                                if(img!=null){publish(img,latest.scale());missed=0;repaint.set(false);
-                                    if(status.startsWith("Loading")||status.startsWith("Waiting"))status="";}
-                            }catch(IOException|IllegalArgumentException ignored){}
-                            nextCaptureFloor=System.nanoTime()+(video?40:55)*MS;nextShot=nextCaptureFloor;
-                        }
+                    stage="capture";
+                    // Keep one HD request in flight. Page events can invalidate a stale capture immediately.
+                    if(pendingShot!=null&&pendingShot.revision()!=generation.get()){
+                        page.discard(pendingShot.request());pendingShot=null;nextCaptureFloor=nextShot=0;repaint.set(true);
                     }
-                    // Some Chromium builds produce no screencast capture under headless rendering.
-                    // Fall back once when initial content or a requested interaction produces no pushed frame.
-                    if(started&&pushMode&&repaint.get()&&System.nanoTime()-lastPush>1500*MS){
-                        pushMode=false;try{page.call("Page.stopScreencast",obj(),700);}catch(Exception ignored){}
-                        pushed.set(null);acknowledgments.clear();
+                    stage="capture";
+                    if(pushMode){
+                        if(awaitingPaint==0&&(repaint.get()||frame==null))awaitingPaint=now;
+                        if(started&&now>=nextCaptureFloor){
+                            PushFrame latest=pushed.getAndSet(null);
+                            if(latest!=null&&latest.revision()==generation.get()){
+                                try{
+                                    BufferedImage img=decode(Base64.getDecoder().decode(latest.data()));
+                                    if(img!=null){
+                                        publish(img,latest.scale(),latest.revision());missed=0;
+                                        if(latest.revision()==generation.get()){repaint.set(false);awaitingPaint=0;}
+                                    }
+                                }catch(IOException|IllegalArgumentException ignored){}
+                                long finished=System.nanoTime();
+                                nextCaptureFloor=Math.max(now+(video?33:50)*MS,finished+(finished-now)/4);
+                            }
+                        }
+                        // Ack traffic is not proof of a healthy decoded picture. Switch to periodic snapshots
+                        // if interaction did not paint, or if an active video stream stopped sending frames.
+                        if(started&&(awaitingPaint!=0&&now-awaitingPaint>900*MS||
+                                video&&now-Math.max(lastPaint,pushStarted)>1500*MS)){
+                            pushMode=false;
+                            try{page.call("Page.stopScreencast",obj(),700);}catch(IOException|ExecutionException|TimeoutException ignored){}
+                            pushed.set(null);acknowledgments.clear();repaint.set(true);nextCaptureFloor=0;
+                        }
+                    }else awaitingPaint=0;
+                    if(pendingShot!=null&&(pendingShot.request().response().isDone()||now-pendingShot.start()>=1600*MS)){
+                        Shot shot=pendingShot;pendingShot=null;
+                        try{
+                            JsonObject result=page.finish(shot.request(),0);
+                            if(frame==null&&fitPending){repaint.set(true);continue;}
+                            String base64=result.get("data").getAsString();
+                            if(base64.length()>MAX_IMAGE_BASE64)throw new IOException("Oversized image");
+                            byte[] bytes=Base64.getDecoder().decode(base64);
+                            CaptureMap oldMap=mapping;
+                            if(!Arrays.equals(lastCapture,bytes)||oldMap.scale()!=visualScale||
+                                    oldMap.offsetX()!=visualOffsetX||oldMap.offsetY()!=visualOffsetY||frame==null){
+                                BufferedImage img=decode(bytes);
+                                if(img==null)throw new IOException("Invalid browser frame");
+                                publish(img,visualScale,shot.revision());lastCapture=bytes;
+                            }
+                            missed=0;
+                        }catch(IOException|TimeoutException|ExecutionException|IllegalArgumentException transientFailure){
+                            if(frame==null)status="Waiting for "+service+" to load...";
+                            if(++missed>=5)throw new IOException("Browser screenshot unavailable",transientFailure);
+                            nextCaptureFloor=System.nanoTime()+Math.min(500,missed*90)*MS;repaint.set(true);
+                        }
                     }
                     now=System.nanoTime();
-                    if(started&&!pushMode&&!closed&&commands.isEmpty()&&wheel.get()==0&&now>=nextCaptureFloor&&(repaint.get()||now>=nextShot)){
+                    if(started&&!pushMode&&pendingShot==null&&!closed&&commands.isEmpty()&&wheel.get()==0&&!(fitPending&&frame==null)&&
+                            now>=nextCaptureFloor&&(repaint.get()||now>=nextShot)){
                         repaint.set(false);
-                        long began=System.nanoTime();
-                        try{
-                            boolean jpeg=video||!detailMode;
-                            JsonObject capture=obj("format",jpeg?"jpeg":"png","fromSurface",true);
-                            if(jpeg)capture.addProperty("quality",detailMode?88:76);
-                            JsonObject shot=page.call("Page.captureScreenshot",capture,1600);
-                            byte[] bytes=Base64.getDecoder().decode(shot.get("data").getAsString());
-                            if(bytes.length<=MAX_IMAGE_BYTES){
-                                CaptureMap oldMap=mapping;
-                                boolean unchanged=Arrays.equals(lastCapture,bytes)&&oldMap.scale()==visualScale&&
-                                    oldMap.offsetX()==visualOffsetX&&oldMap.offsetY()==visualOffsetY&&frame!=null;
-                                if(unchanged)missed=0;
-                                else{
-                                    BufferedImage img=decode(bytes);
-                                    if(img!=null&&!closed){publish(img,visualScale);missed=0;lastCapture=bytes;
-                                        if(status.startsWith("Loading")||status.startsWith("Waiting"))status="";}
-                                }
-                            }
-                        }catch(IOException|TimeoutException|ExecutionException transientFailure){
-                            if(frame==null)status="Waiting for "+service+" to load...";
-                            if(++missed>=6)throw new IOException("Browser screenshot unavailable",transientFailure);
-                        }
-                        now=System.nanoTime();
-                        // Active/static Google receives frequent feedback while navigating and scrolls, then quiet pages
-                        // back off. YouTube keeps a separately bounded faster video cadence.
-                        int cadence=video||now<activeUntil?shotDelay:950;
-                        long after=Math.max(now,began+(video?50:70)*MS);
-                        nextCaptureFloor=after;
-                        nextShot=Math.max(after,began+cadence*MS);
+                        boolean jpeg=video||!detailMode;
+                        JsonObject capture=obj("format",jpeg?"jpeg":"png","fromSurface",true);
+                        if(jpeg)capture.addProperty("quality",detailMode?88:76);
+                        capture.addProperty("optimizeForSpeed",true);
+                        long revision=generation.get();
+                        var request=page.begin("Page.captureScreenshot",capture,1600);
+                        pendingShot=new Shot(revision,now,request);
+                        int cadence=video?33:now<activeUntil?shotDelay:950;
+                        nextCaptureFloor=now+(video?33:45)*MS;
+                        nextShot=now+cadence*MS;
                     }
                     // Top-level events handle URL changes immediately. A cheap history refresh is only a periodic fallback,
                     // and won't delay an urgent screenshot. This also supports sites using same-document history.
                     now=System.nanoTime();
-                    if(started&&commands.isEmpty()&&acknowledgments.isEmpty()&&!repaint.get()&&now>=nextHistory){
+                    if(started&&pendingShot==null&&commands.isEmpty()&&acknowledgments.isEmpty()&&!repaint.get()&&now>=nextHistory){
                         try{
                             JsonObject hist=page.call("Page.getNavigationHistory",obj(),700);
                             JsonObject entry=hist.getAsJsonArray("entries").get(hist.get("currentIndex").getAsInt()).getAsJsonObject();
@@ -368,7 +443,7 @@ final class GoogleView implements AutoCloseable {
                     }
                 }
             }catch(InterruptedException ignored){Thread.currentThread().interrupt();}
-            catch(Exception e){if(!closed){failed=true;status=e instanceof SessionBusy?"Remembered session is busy. Close its browser and retry.":e instanceof SessionUnsafe?"Remembered profile is not safe to open. Switch Remember off.":"Web view unavailable. Try Open in browser.";System.err.println("Pocket "+service+" browser error: "+e.getClass().getSimpleName());}}
+            catch(Exception e){if(!closed){failed=true;invalidateFrame();status=e instanceof SessionBusy?"Remembered session is busy. Close its browser and retry.":e instanceof SessionUnsafe?"Remembered profile is not safe to open. Switch Remember off.":"Browser "+stage+" failed. Retry or open externally.";System.err.println("Pocket "+service+" browser "+stage+" failed ("+e.getClass().getSimpleName()+")");}}
             finally{
                 closePrivateBrowser(profile,process,browser,page);
                 if(lease!=null)lease.close();
@@ -725,12 +800,26 @@ final class GoogleView implements AutoCloseable {
             socket.sendText(message.toString(),true).get(timeoutMs,TimeUnit.MILLISECONDS);
         }
         JsonObject call(String method,JsonObject args)throws Exception{return call(method,args,10_000);}
-        JsonObject call(String method,JsonObject args,long timeoutMs)throws Exception{
+        record Request(int key,CompletableFuture<JsonObject> response){}
+        Request begin(String method,JsonObject args,long timeoutMs)throws Exception{
+            if(disconnected)throw new IOException("Browser disconnected");
             int key=++id;var f=new CompletableFuture<JsonObject>();pending.put(key,f);
             JsonObject message=obj("id",key,"method",method);message.add("params",args);
-            try{socket.sendText(message.toString(),true).get(Math.min(timeoutMs,4000),TimeUnit.MILLISECONDS);JsonObject result=f.get(timeoutMs,TimeUnit.MILLISECONDS);
-                if(result.has("error"))throw new IOException(method+" failed: "+result.getAsJsonObject("error").get("message").getAsString());return result.getAsJsonObject("result");
-            }finally{pending.remove(key);}
+            try{
+                socket.sendText(message.toString(),true).get(Math.min(timeoutMs,4000),TimeUnit.MILLISECONDS);
+                return new Request(key,f);
+            }catch(Exception e){pending.remove(key);throw e;}
+        }
+        void discard(Request request){pending.remove(request.key);}
+        JsonObject finish(Request request,long timeoutMs)throws InterruptedException,ExecutionException,TimeoutException,IOException{
+            try{
+                var result=request.response.get(timeoutMs,TimeUnit.MILLISECONDS);
+                if(result.has("error")||!result.has("result"))throw new IOException("Browser operation failed");
+                return result.getAsJsonObject("result");
+            }finally{discard(request);}
+        }
+        JsonObject call(String method,JsonObject args,long timeoutMs)throws Exception{
+            return finish(begin(method,args,timeoutMs),timeoutMs);
         }
         public void onOpen(WebSocket ws){ws.request(1);}
         public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last){
@@ -785,7 +874,7 @@ final class GoogleView implements AutoCloseable {
     }
     private void navigate(Phone p,URI url){
         last=url;showChallengeFrame=false;sessionMessage="";
-        if(view instanceof Browser b&&b.failed)retire();
+        if(view!=null&&view.failed())retire();
         if(view==null)view=remember(p)?rememberedFactory.apply(p.album.dir):factory.get();
         view.search(last);
     }
@@ -843,7 +932,13 @@ final class GoogleView implements AutoCloseable {
             URI next=resumeAfterVerification;resumeAfterVerification=null;
             if(remember(p))navigate(p,next);
         }
-        p.title("Google");if(webFocused())zoomButtons(p,view);
+        p.title("Google");
+        if(webFocused()){
+            p.rect(83,31,141,49,0,p.paper);
+            p.button("< Page",87,39,82,30,0x677789,view::back);
+            reloadButton(p,view);
+            zoomButtons(p,view);
+        }
         p.field("google.query","Search Google",12,85,260);
         p.button("Go",278,86,70,40,Display.BLUE,()->search(p));
         BufferedImage img=view==null?null:view.frame();
@@ -874,7 +969,7 @@ final class GoogleView implements AutoCloseable {
             p.mid("Close its window when you're done.",180,450,14,p.sub);
             p.mid("Return to Minecraft to continue.",180,472,14,p.sub);
             if(img!=null)p.button("Continue on phone instead",62,510,236,37,0x677789,()->showChallengeFrame=true);
-        }else if(img!=null&&!busy){drawFrame(p,img,138);}
+        }else if(img!=null&&!busy){drawFrame(p,img,138);busyHint(p,view);}
         else{
             p.rect(0,138,360,450,0,p.tile);
             p.icon("Google",180,222,84);p.mid("Search the web",180,287,-22,p.ink);
@@ -886,12 +981,28 @@ final class GoogleView implements AutoCloseable {
             }
             p.mid(remember(p)?"Dedicated Google session on this PC":"Private fresh browser session",180,406,14,p.sub);
             p.mid(remember(p)?"Cookies may persist; Clear erases session data.":"Remember is optional. Clear deletes saved data.",180,430,12,p.sub);
+            if(!busy&&view!=null&&view.failed()&&last!=null)
+                p.button("Retry search",62,466,236,40,Display.BLUE,()->navigate(p,last));
             if(!busy&&view==null)p.button("Open full-size browser",62,466,236,40,0x677789,()->external(p));
         }
         p.button(remember(p)?"Remember: On":"Remember: Off",4,592,112,29,remember(p)?0x287e5b:0x677789,()->toggle(p));
         String fallback=busy?"Session busy":view!=null&&view.status().contains("human verification")?"Verify in browser":"Open in browser";
         p.button(fallback,120,592,152,29,0x677789,()->external(p));
         p.button("Clear",276,592,80,29,0x677789,()->requestClear(p));
+    }
+    static void busyHint(Phone p,View view){
+        if(view.status().startsWith("Browser busy")){
+            p.tint(10,541,340,34,16,0x17171a,226);
+            p.mid(view.status(),180,557,14,Display.WHITE);
+        }
+    }
+    static void reloadButton(Phone p,View view){
+        p.rect(174,39,42,30,15,0x677789);
+        var g=p.g;var stroke=g.getStroke();
+        g.setColor(java.awt.Color.WHITE);g.setStroke(new java.awt.BasicStroke(1.7f));
+        g.drawArc(187,46,15,15,42,283);g.setStroke(stroke);
+        g.fillPolygon(new int[]{196,203,203},new int[]{51,51,44},3);
+        p.hit(174,39,42,30,view::reload);
     }
     static void zoomButtons(Phone p,View view){
         if(view==null||view.frame()==null)return;
