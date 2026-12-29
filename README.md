@@ -1,62 +1,73 @@
 # Pocket Phone Mod
 
-I recently saw iVeggie's Minecraft phone mod and decided to make my own version with more apps and features. I wanted it to feel like you're actually using a phone in Minecraft instead of just opening another GUI.
+I saw iVeggie's phone mod in Minecraft and wanted to make a phone I could hold and use while walking around my world. Pocket is my own take on it. You can make a video call while your friends are on different servers, take selfies, record clips or challenge someone to a game.
 
-You can call and text your friends even if you're playing on completely different Minecraft servers, take selfies, record videos, play games, use Google and YouTube, and even have a local AI helper on your phone.
+This is a **1.9.0 beta**. Start with [what changed](CHANGES.md), the [user guide](GUIDE.md) or the [relay guide](RELAY.md).
 
-This is still in beta, so if something doesn't work properly please open an issue and tell me what happened. I'm working on improving it.
+## New in 1.9.0
 
-## Downloads
+I did use some vibe coding assistance on this update. I also wanted the phone to support more powerful custom local LLMs, so you aren’t limited to the two models included with Pocket.
 
-Go to [Releases](https://github.com/willhw09-max/Minecraft-Phone-mod/releases) and choose one of these:
+Try eight new Arcade games, watch a friend's round with their permission, move icons between Home pages or set a six-digit passcode. The camera can now record with optional mic audio and trim a copy. See [the full feature list](CHANGES.md) for nearby sharing, new apps and performance controls.
+
+## Choose one download
 
 | File | What's included |
-|---|---|
-| Pocket-1.6.3.jar | The full phone mod with two included Qwen2.5 AI models (0.5B and 1.5B). Around 1.29 GB. |
-| Pocket-1.6.3-slim.jar | The same phone mod without the model files. Around 1.23 MB. You can add your own AI later. |
+| --- | --- |
+| Pocket-1.9.0-mc1.21.11.jar | 1.21.11 with both local models |
+| Pocket-1.9.0-mc1.21.11-slim.jar | 1.21.11 without model files |
+| Pocket-1.9.0.jar | 26.3 plus Qwen2.5 0.5B and 1.5B model files |
+| Pocket-1.9.0-slim.jar | 26.3 without model files |
 
-Both versions need Minecraft Java 26.3, Fabric Loader, Fabric API and Java 25. Only put one version of Pocket in your mods folder. Press K in game to open your phone and J to put it away.
+The slim JAR contains the complete phone. Both editions include the offline Minecraft guide. Conversational AI requires a local Ollama runner. See [Assistant setup](ASSISTANT.md).
 
-The AI models in the full version still need a local Ollama runner if you want to chat with them. The basic offline Minecraft guide works without Ollama. The slim version also has the guide.
+## Install
+
+1. Use [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1. For Minecraft Java **1.21.11**, use Java 21 or later and Fabric API 0.141.7+1.21.11. For **26.3**, use Java 25 and Fabric API 0.170.0+26.3.
+2. Put Fabric API and **one** Pocket JAR in the profile's mods folder. Remove older Pocket builds from that folder. Keep the separate relay.jar outside it.
+3. Enter a world. Press **K** to open or focus the phone and click the lock screen. Press **Esc** to put it away. **J** lowers the focused phone outside text fields and toggles the held phone while walking. For lower memory use try Settings → Display → 360p.
 
 ## What's on the phone?
 
 - Calling and texting, group calls, voice messages, photos, and online/offline friend status.
 - Front and back cameras, selfie poses, photo albums, a password-protected hidden album, and video recording and playback.
 - Google and YouTube, which use a local Chrome or Edge browser in the background.
-- An App Store with Maps, Notes, Weather, Music, Snap, Assistant and eleven mini-games.
+- An App Store with Maps, Notes, Weather, Music, Snap, Assistant and eleven mini-games, plus eight more in Arcade.
 - An AI helper that can answer basic Minecraft questions, see the commands your server actually advertises, and use web search if you turn it on. You can choose a built-in model or import your own supported GGUF model.
 - Custom phone cases, wallpapers, light and dark mode, and ringtones.
 
-## How cross-server calls and texting work
+## Calling across servers
 
-Pocket uses a private relay to connect you with your friends. You don't need to be on the same Minecraft server, and neither Minecraft server needs to install Pocket. Everyone using the phone needs the mod on their own client.
+Each friend needs Pocket on their client. The Minecraft servers need no Pocket installation. On a trusted LAN or an existing private VPN, open **Settings → Wi-Fi & calling → Host**, start hosting and create an invite for each friend's exact username. Friends can review and paste their invites under **Join**. All players must be able to reach the same relay. A standalone TLS relay can also serve remote friends. See [setup](RELAY.md) and [how calling works](CALLING.md).
 
-In the phone's network settings, one player can host a private relay, create an invite for a friend's Minecraft username and share that invite with them. The friend pastes it into Join. Both players need to be able to reach the host, usually over a trusted private network. That's it for a group using the same reachable relay. There is no public Pocket network or paid service that you have to sign up for.
+Only share invites privately with people you trust. The host sees network addresses and can read messages and call media. A seven-digit number only works on its own relay. A running relay can queue messages for offline contacts. Online status reflects the relay connection. See [privacy](PRIVACY.md).
 
-**Only add trusted friends! Adding random people could expose your IP address.** The host can see the IP addresses of connected players and can read relayed messages and media. Connections to a remote relay are encrypted in transit, but they are not end-to-end encrypted. Keep invites private and don't host for strangers.
+## Beta feedback
 
-Messages can be queued while a friend is offline if the relay is running. Online status is based on the relay, not whether someone is online anywhere in Minecraft.
+Google can ask for manual verification. Website speed depends on the browser and hardware. Normal video targets 60 fps. Mic audio is optional for a single recording. Physical webcam sharing is limited to 26.3. Actual frame rates vary. Small AI models can make mistakes.
 
-## A few things to know
+If you find a bug, include your Minecraft and Pocket versions, other mods and the steps to reproduce it. Redact private information from any screenshots or logs. Follow [security reporting](SECURITY.md) for sensitive issues.
 
-The Google and YouTube apps still need some work. Performance will depend on your PC, and Google may ask you to verify that you're human. You can use Verify in browser if that happens. The camera targets 60 FPS when recording, but the actual number of unique frames depends on your game and hardware. Videos currently don't record audio. Tiny AI models can also be wrong, so don't blindly trust their answers.
+## Build
 
-If you find a bug, please include your Minecraft version, Pocket version, other mods you have installed and what you were doing when it happened. A screenshot or short clip helps a lot! Don't upload account tokens, private chats, coordinates or personal photos.
-
-## Building the mod yourself
-
-You'll need Python 3.10+ and JDK 25. Open a terminal in the repo and run:
+Use JDK 25 on PATH or set JAVA_HOME, plus Python 3.10 or newer. From the extracted source directory run the following.
 
 ```text
 python dependencies.py
 python build.py --test
 ```
 
-This downloads the official development dependencies to a folder next to the repo, builds the slim mod and the separate relay, and runs the included tests. The full build can also be made with bundle_models.py using a verified local Ollama model store.
+Dependencies are downloaded to a sibling `deps` directory and checked against the published hashes. Minecraft and Fabric binaries are not included in the source. The build produces the slim mod and standalone relay in `build`. To produce the full single-JAR bundled-model edition, run bundle_models.py against a verified local Ollama model store (see --help). Tests use temporary data and loopback connections. To include the optional TLS pair, create the test keystore from RELAY.md and set POCKET_TEST_CERT to its absolute path before testing. For artwork regeneration only, use Pillow and NumPy and run `python -B art/gallery.py`. The generated artwork is already present.
+
+For 1.21.11, run these commands from the same source directory. The remapper targets Java 21 and uses the local 1.21.11 vanilla recipe data. The production tests run against the remapped JAR. The 1.21.11 build stores its dependencies in the sibling mc12111 directory.
+
+```text
+python port121/deps.py
+python port121/build.py --probe --test
+```
 
 ## Credits
 
-Inspired by iVeggie's Minecraft phone mod. Pocket is an independent implementation, not iVeggie's official mod. The bundled Qwen2.5 model files are distributed under Apache 2.0.
+Inspired by iVeggie's Minecraft phone mod. Pocket is an independent implementation. The included Qwen2.5 models carry their own Apache 2.0 license. This license applies to those models only.
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
