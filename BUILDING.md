@@ -34,4 +34,20 @@ The resources in `src/main/resources` include the finished artwork. To regenerat
 
 For a private network, use [relay.jar](RELAY.md). The hosted Pocket Cloud service runs separately.
 
-[Back to Pocket](README.md)
+## Reproduce the published downloads
+
+The [release workflow](.github/workflows/pocket-release.yml) uses a Windows GitHub runner with Python 3.11.9 and Temurin 25.0.2+10. Use the code at the [verified build commit](https://github.com/willhw09-max/Minecraft-Phone-mod/tree/0f9996957058fd2f125285265027aa60fc1d034a) to reproduce 1.11.0. The original tag predates the packaging tool.
+
+1. Build all three clients using the commands above. The optional launch probes can be omitted.
+2. From the repository root, run `python tools/package_release.py` to create all six JARs in an empty `build/release` directory. The tool fetches the model data from the Ollama registry. Use `--model-store PATH` to use existing model files or `--slim-only` to skip the model downloads.
+3. For 1.11.0 the script checks each file against the [original SHA-256 list](tools/packaging/1.11.0/SHA256SUMS.txt). A single difference stops the build.
+
+The files under `tools/packaging/1.11.0` record ZIP entry order, timestamps and text line endings from the original archives. They let a later build reproduce the original packaging. Java classes come from compilation. Full adds the pinned model data, license, model settings and upstream manifests. The workflow checks the public release digests before it signs anything.
+
+## Running a release
+
+In **Actions → Build and verify Pocket → Run workflow**, select **main**. Leave publishing unchecked for a verification run. The workflow compiles each client, builds Slim and Full, signs the results and checks every JAR against the repository, workflow and commit.
+
+For a new version, update the version in all three builds, the output filenames and the download links before running the workflow. Test the new version first. Select **Publish a NEW version** only when the release is ready. The separate publishing job rechecks the signed JARs, uploads them with their checksums to a new draft, then publishes and verifies the release. It does not replace an existing tag. GitHub locks the assets after publication. The optional private relay is a separate build.
+
+[Verify a download](VERIFY.md) · [Back to Pocket](README.md)

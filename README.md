@@ -8,6 +8,8 @@ Your friend can be on a different Minecraft server and still see what you’re b
 
 ## Downloads
 
+[Check your download](VERIFY.md) · [Signed build record for all six JARs](https://github.com/willhw09-max/Minecraft-Phone-mod/attestations/89322139)
+
 **Pick Slim if you just want the phone.** It has the same calls, camera, games and offline guide as Full. Full adds two Qwen2.5 models for [Pocket Assistant](ASSISTANT.md). Chatting with a model also needs Ollama running on your computer.
 
 | Minecraft Java | Java | Fabric Loader | Fabric API | Slim · 2.6 MiB | Full · 1.29 GiB |
