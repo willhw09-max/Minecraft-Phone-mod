@@ -10,3 +10,4 @@
 *.ogg binary
 *.ttf binary
 *.woff2 binary
+tools/packaging/** text eol=lf
