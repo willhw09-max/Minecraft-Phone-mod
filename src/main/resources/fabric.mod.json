@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "pocket",
-  "version": "1.11.0",
+  "version": "1.11.3",
   "name": "Pocket",
-  "description": "An in-game phone with Discord sign-in, messages, calls, a camera, maps and games.",
+  "description": "Give friends a name on your phone, send messages and take calls while playing. Customize controls in Keybinds.",
   "environment": "client",
   "entrypoints": {
     "client": [

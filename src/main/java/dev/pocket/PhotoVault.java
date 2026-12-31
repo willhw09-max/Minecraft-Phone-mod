@@ -7,7 +7,7 @@ import java.security.*;
 import java.util.*;
 import javax.crypto.*;
 import javax.crypto.spec.*;
-import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 
 /** Locally encrypted hidden photographs. Password wraps a random per-phone data key. */
 final class PhotoVault {
@@ -56,13 +56,13 @@ final class PhotoVault {
         if(!id.matches("[A-Za-z0-9_.-]{1,180}\\.png")||id.contains(".."))throw new IOException("Invalid photo identifier");
         return dir.resolve(id+".vault");
     }
-    private static byte[] readBounded(Path p)throws IOException{
-        if(!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)||Files.size(p)>MAX_BYTES)throw new IOException("Photo is unavailable or too large");return Files.readAllBytes(p);
+    private static byte[] readBounded(Path p,int limit)throws IOException{
+        if(!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)||Files.size(p)>limit)throw new IOException("Photo is unavailable or too large");return Files.readAllBytes(p);
     }
     void hide(Path source,byte[] key)throws Exception{
         Files.createDirectories(dir);String id=id(source);Path target=sealed(id);
         if(Files.exists(target))throw new IOException("Photo already hidden");
-        byte[] data=readBounded(source),nonce=random(12);
+        byte[] data=readBounded(source,MAX_BYTES),nonce=random(12);
         try{
             byte[] encrypted=crypt(Cipher.ENCRYPT_MODE,key,nonce,data,id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             byte[] output=new byte[nonce.length+encrypted.length];System.arraycopy(nonce,0,output,0,12);System.arraycopy(encrypted,0,output,12,encrypted.length);
@@ -71,7 +71,8 @@ final class PhotoVault {
         }finally{Arrays.fill(data,(byte)0);}
     }
     private byte[] decode(String id,byte[] key)throws Exception{
-        byte[] data=readBounded(sealed(id));if(data.length<29)throw new IOException("Invalid hidden photo");
+        // Encrypted originals include a 12-byte nonce and 16-byte authentication tag.
+        byte[] data=readBounded(sealed(id),MAX_BYTES+28);if(data.length<29)throw new IOException("Invalid hidden photo");
         return crypt(Cipher.DECRYPT_MODE,key,Arrays.copyOfRange(data,0,12),Arrays.copyOfRange(data,12,data.length),id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
     void restore(String id,Path photos,byte[] key)throws Exception{
@@ -88,15 +89,33 @@ final class PhotoVault {
         try{Files.delete(file);}finally{Arrays.fill(bytes,(byte)0);}
     }
     record Item(String id,BufferedImage image){}
-    List<Item> load(byte[] key)throws IOException{
-        if(!Files.isDirectory(dir))return List.of();List<Item> pics=new ArrayList<>();long pixels=0;
+    // Twelve 1280 x 1280 previews fit below the decoded 24 MP budget.
+    static final int PAGE_SIZE=12;
+    record Page(int index,int count,List<Item> items){}
+    List<Item> load(byte[] key)throws IOException{return page(key,0).items();}
+    Page page(byte[] key,int requested)throws IOException{
+        if(!Files.isDirectory(dir))return new Page(0,1,List.of());
+        List<Path> all;
         try(var files=Files.list(dir)){
-            for(Path file:files.filter(p->p.getFileName().toString().endsWith(".png.vault")).sorted(Comparator.reverseOrder()).limit(72).toList()){
-                String id=id(file).replaceFirst("\\.vault$","");byte[] bytes=null;
-                try{bytes=decode(id,key);BufferedImage b=ImageIO.read(new ByteArrayInputStream(bytes));if(b!=null){
-                    pixels+=(long)b.getWidth()*b.getHeight();if(pixels>24_000_000)break;pics.add(new Item(id,b));
-                }}catch(Exception ignored){}finally{if(bytes!=null)Arrays.fill(bytes,(byte)0);}
+            all=files.filter(p->id(p).endsWith(".png.vault")).sorted(Comparator.reverseOrder()).toList();
+        }
+        int count=Math.max(1,(all.size()+PAGE_SIZE-1)/PAGE_SIZE),index=Math.clamp(requested,0,count-1);
+        List<Item> pics=new ArrayList<>();
+        for(int i=index*PAGE_SIZE;i<Math.min(all.size(),(index+1)*PAGE_SIZE);i++){
+            String id=id(all.get(i)).replaceFirst("\\.vault$","");byte[] bytes=null;
+            try{
+                bytes=decode(id,key);
+                // Never spill unencrypted bytes to ImageIO's default disk cache.
+                try(var stream=new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))){
+                    BufferedImage b=Album.preview(stream);
+                    if(b!=null)pics.add(new Item(id,b));
+                }
+            }catch(Exception ignored){
+                // A damaged file must not prevent opening other photos or pages.
+            }finally{
+                if(bytes!=null)Arrays.fill(bytes,(byte)0);
             }
-        }return List.copyOf(pics);
+        }
+        return new Page(index,count,List.copyOf(pics));
     }
 }

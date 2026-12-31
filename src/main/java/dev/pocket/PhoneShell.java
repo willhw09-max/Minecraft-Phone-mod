@@ -9,7 +9,7 @@ import java.util.concurrent.*;
 import static dev.pocket.Display.*;
 
 final class PhoneShell {
-    static final List<String> NEW=List.of("Game Center","Arcade","AirDrop","Find My","Wallet","Files","Voice Memos","Compass","Calendar","Shortcuts","Health","Circle","Widgets");
+    static final List<String> NEW=List.of("Game Center","Arcade","AirDrop","Find My","Wallet","Files","Voice Memos","Compass","Calendar","Shortcuts","Health","Circle","Widgets","Keybinds");
     private static final int[] RATES={60,90,120,144};
     private int orderPage,chosen=-1,mx,my,gesture=-1;
     private int lastFPS,draws,misses;
@@ -174,10 +174,18 @@ final class PhoneShell {
             p.tint(x,y,3+i%4,3+i%4,8,i%3==0?0xffc560:0x9bffed,75+(int)(50*Math.sin(a*.09)));
         }
     }
+    boolean paintedVideo;
+    private static final Set<String> NO_PIP=Set.of("Camera","Call","Passcode","Webcam","Arcade","Lock","Keybinds","Contact");
+    private boolean showVideo(Phone p){
+        return !locked&&!p.alarm&&!p.net.incoming&&!p.game()&&p.net.active&&p.net.video&&p.album.yes("call.pip")&&
+            !NO_PIP.contains(p.page)&&!PhotoAlbums.privatePage(p.page);
+    }
+    /** A frozen remote preview is static. Repaint for new frames or a visibility change, not their mere presence. */
+    int pipStamp(Phone p){return showVideo(p)?System.identityHashCode(CallUI.remote(p)):0;}
     boolean animating(Phone p){
         return chosen>=0||p.page.equals("Arrange")||p.page.equals("Control Center")||
             p.album.yes("motion.wall")&&(p.page.equals("Home")||p.page.equals("Lock"))&&!p.album.yes("power.low")||
-            p.page.equals("Game Center")&&p.center.motion()||p.net.active&&p.net.video&&p.album.yes("call.pip")&&!p.net.frames.isEmpty();
+            p.page.equals("Game Center")&&p.center.motion();
     }
     int rate(Phone p,int base,boolean fast){
         if(base<=1)return base;
@@ -195,6 +203,7 @@ final class PhoneShell {
         draws++;if(p.now-since>=1000){lastFPS=(int)(1000L*draws/Math.max(1,p.now-since));draws=0;since=p.now;}
     }
     void overlay(Phone p){
+        paintedVideo=false;
         if(locked||p.alarm||p.net.incoming||p.game()||Set.of("Camera","Call","Passcode","Webcam","Arcade").contains(p.page))return;
         if(p.page.equals("Thread")){
             EmojiArt.draw(p.g,EmojiArt.CODES[0],257,587,28);
@@ -204,11 +213,12 @@ final class PhoneShell {
             p.hit(139,2,79,24,()->p.open("Control Center"));
         }
         if(p.tools.recording())p.dot(146,17,4,RED);
-        if(p.net.active&&p.net.video&&p.album.yes("call.pip")&&!p.net.frames.isEmpty()&&!p.page.equals("Lock")){
-            var image=p.net.frames.values().stream().findFirst().orElse(null);
+        if(showVideo(p)){
+            var image=CallUI.remote(p);
             if(image!=null){
+                paintedVideo=true;
                 boolean left=p.album.yes("pip.left");int x=left?12:243;
-                p.rect(x-2,92,109,133,16,BLACK);p.cover(image,x,94,105,129,14);
+                p.rect(x-2,92,109,133,16,BLACK);CallUI.sensor(p,image,x,94,105,129,14);
                 p.hit(x,94,105,99,()->p.open("Call"));p.tint(x,192,105,31,10,BLACK,175);
                 p.mid("Move",x+51,208,-13,WHITE);p.hit(x,193,105,31,()->p.album.set("pip.left",!left));
             }

@@ -44,7 +44,7 @@ with zipfile.ZipFile(sys.argv[1]) as jar:
         if isinstance(value, list):
             return " or ".join(describe(v) for v in value)
         if not isinstance(value, str): raise ValueError()
-        if not value.startswith("#"): 
+        if not value.startswith("#"):
             if not value.startswith("minecraft:"): raise ValueError()
             return label(value)
         tag = value[1:].removeprefix("minecraft:")
@@ -119,4 +119,3 @@ with zipfile.ZipFile(sys.argv[1]) as jar:
     DEST.parent.mkdir(parents=True,exist_ok=True)
     DEST.write_text(f"# Formatted factual recipe guide, derived from the local vanilla Java {VERSION} recipe data.\n"+"\n".join(rows)+"\n",encoding="utf-8")
     print(f"Generated {len(rows)} recipe records for {len(set(row.split(chr(9))[0] for row in rows))} distinct outputs.")
-

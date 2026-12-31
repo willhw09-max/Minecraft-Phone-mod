@@ -16,7 +16,7 @@ final class AssistantUI {
     static final List<String> MODES=List.of("Fast","Balanced","Quality");
     static final String AUTO="Auto",OFFLINE="Offline guide";
     static final int TEAL=0x159c95;
-    static final int HISTORY_LIMIT=20;
+    static final int HISTORY_LIMIT=20,MAX_REPLY=3600;
     record Turn(String role,String text){}
     record Bubble(String role,List<String> lines,int height){}
     record ImportFile(Path path,long bytes,Object fileKey,long modified){}
@@ -83,7 +83,7 @@ final class AssistantUI {
     void clear(Phone p){stop();history.clear();revision++;sources=List.of();fallback=null;searchStatus="";lastModel="";recipeTopic="";commandTopic=false;state="Ready";p.scroll=0;p.inputs.remove("assistant.query");}
     static String cap(String s,int n){if(s==null)return "";if(s.length()<=n)return s;int end=n;if(end>0&&Character.isHighSurrogate(s.charAt(end-1)))end--;return s.substring(0,end)+"…";}
     void add(String role,String input){
-        history.add(new Turn(role,cap(input,3600)));
+        history.add(new Turn(role,cap(input,MAX_REPLY)));
         while(history.size()>HISTORY_LIMIT)history.removeFirst();
         revision++;jumpBottom=true;
     }
@@ -181,7 +181,7 @@ final class AssistantUI {
                 }
                 if(search&&!webStatus.isBlank())answer+="\n\nSearch: "+webStatus;
                 if(Thread.currentThread().isInterrupted())return;
-                String finalAnswer=cap(answer,3600),actual=used,ws=webStatus,chosenMode=actualMode;
+                String finalAnswer=cap(answer,MAX_REPLY),actual=used,ws=webStatus,chosenMode=actualMode;
                 List<AssistantSearch.Hit> links=results;URI browser=link;
                 completed.add(()->{if(ticket!=generation)return;running=false;state=actual.equals(OFFLINE)?"Offline guide":"Answered by "+actual+" ("+chosenMode+")";lastModel=actual;recipeTopic=nextRecipe;commandTopic=nextCommand;add("assistant",finalAnswer);sources=links;searchStatus=ws;fallback=browser;});
             }catch(Exception e){completed.add(()->{if(ticket!=generation)return;running=false;state="Assistant unavailable";add("assistant","Could not complete this request. Check Models or try again.");});}

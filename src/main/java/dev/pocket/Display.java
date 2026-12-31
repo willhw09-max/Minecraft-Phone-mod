@@ -106,6 +106,11 @@ abstract class Display {
     }
     void person(String s,int x,int y,int radius){
         if(this instanceof Phone p&&ContactStyle.paint(p,s,x,y,radius))return;
+        if(this instanceof Phone p&&p.net.cloudMode&&s.length()==8&&!p.displayPeer(s).equals(s)){
+            dot(x,y,radius,Color.HSBtoRGB(Math.floorMod(s.hashCode(),97)/97f,.72f,.53f));
+            mid(s.substring(6),x,y,-Math.max(9,radius*4/5),WHITE);
+            return;
+        }
         dot(x,y,radius,Color.HSBtoRGB(Math.floorMod(s.hashCode(),97)/97f,0.48f,0.82f));
         if(!s.isEmpty())mid(s.substring(0,1).toUpperCase(Locale.ROOT),x,y,-radius,WHITE);
     }

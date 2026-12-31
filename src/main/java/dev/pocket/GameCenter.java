@@ -75,7 +75,7 @@ final class GameCenter implements AutoCloseable {
             codec.submit(()->{
                 try{
                     String data=Base64.getEncoder().encodeToString(Comms.jpeg(image,178,2900));
-                    synchronized(this){if(session==broadcast&&viewer.equals(to)&&account==p.net.accountEpoch&&Circle.online(p,to))p.net.boundMedia(new Wire.P("GAME",to,"GC:F"+data),bound);}
+                    synchronized(this){if(session==broadcast&&viewer.equals(to)&&account==p.net.accountEpoch&&Circle.connected(p,to))p.net.boundMedia(new Wire.P("GAME",to,"GC:F"+data),bound);}
                 }catch(Exception ignored){}finally{sendingFrame=false;}
             });
         }
@@ -85,7 +85,7 @@ final class GameCenter implements AutoCloseable {
         viewer="";broadcastBinding=null;until=0;broadcast++;
     }
     private synchronized void stopWatching(Phone p,boolean notify){
-        if(notify&&!watch.isEmpty()&&epoch==p.net.accountEpoch&&Circle.online(p,watch))p.net.boundMedia(new Wire.P("GAME",watch,"GC:X"),watchBinding);
+        if(notify&&!watch.isEmpty()&&epoch==p.net.accountEpoch&&Circle.connected(p,watch))p.net.boundMedia(new Wire.P("GAME",watch,"GC:X"),watchBinding);
         watch="";watchBinding=null;feed=null;watchSession++;
     }
     void tick(Phone p){
@@ -95,12 +95,12 @@ final class GameCenter implements AutoCloseable {
             epoch=p.net.accountEpoch;pending="";scores.clear();
         }
         scores.keySet().removeIf(name->!p.net.contacts.contains(name));
-        if(p.now>expire||!pending.isEmpty()&&(!Circle.online(p,pending)||!current(p,pending,pendingBinding)))pending="";
-        if(!viewer.isEmpty()&&(p.now>until||!current(p,viewer,broadcastBinding)||!Circle.online(p,viewer)||!p.focused||p.alarm||p.net.incoming))stop(p);
-        if(!watch.isEmpty()&&(await<p.now||!current(p,watch,watchBinding)||!Circle.online(p,watch)||!p.focused||p.alarm||p.net.incoming))stopWatching(p,true);
+        if(p.now>expire||!pending.isEmpty()&&(!Circle.connected(p,pending)||!current(p,pending,pendingBinding)))pending="";
+        if(!viewer.isEmpty()&&(p.now>until||!current(p,viewer,broadcastBinding)||!Circle.connected(p,viewer)||!p.focused||p.alarm||p.net.incoming))stop(p);
+        if(!watch.isEmpty()&&(await<p.now||!current(p,watch,watchBinding)||!Circle.connected(p,watch)||!p.focused||p.alarm||p.net.incoming))stopWatching(p,true);
     }
     void receive(Phone p,String from,String msg){
-        if(!Circle.online(p,from))return;
+        if(!Circle.connected(p,from))return;
         if(msg.equals("Q")&&pending.isEmpty()&&viewer.isEmpty()){
             pendingBinding=p.net.mediaBinding(from);if(pendingBinding==null)return;
             pending=from;expire=p.now+30000;
@@ -159,7 +159,7 @@ final class GameCenter implements AutoCloseable {
                 int w=Math.max(1,(int)(scale*b.getWidth())),h=Math.max(1,(int)(scale*b.getHeight()));
                 p.g.drawImage(b,(360-w)/2,319-h/2,w,h,null);
             }else p.mid(watch.isEmpty()?"Stream ended":"Waiting for their game…",180,306,15,WHITE);
-            p.mid(live?watch:replayGame+"   ·   "+(frame+1)+" / "+last.size(),180,97,-15,p.ink);
+            p.mid(p.fit(live?p.displayPeer(watch):replayGame+"   ·   "+(frame+1)+" / "+last.size(),312,-15),180,97,-15,p.ink);
             p.button(live?"Stop watching":"Done",32,550,296,43,BLUE,p::back);return;
         }
         if(mode.equals("Share")||mode.equals("Challenge")||mode.equals("Send records")||mode.equals("Spectate")){
@@ -167,15 +167,24 @@ final class GameCenter implements AutoCloseable {
             int y=142-p.scroll;
             for(String who:p.net.contacts){
                 if(!mode.equals("Share")&&!p.net.present.contains(who))continue;
-                if(y>=131&&y<=558)p.row(y,p.displayPeer(who),mode.equals("Spectate")?"Request":"Choose",()->{
-                    if(!p.net.online||!p.net.contacts.contains(who))return;
-                    if(mode.equals("Spectate")){if(!Circle.online(p,who))return;watchBinding=p.net.mediaBinding(who);if(watchBinding==null)return;watchSession++;watch=who;await=p.now+90000;feed=null;set(p,"Watch");p.net.boundMedia(new Wire.P("GAME",who,"GC:Q"),watchBinding);}
+                if(y>=131&&y<=558)p.row(y,p.fit(p.displayPeer(who),180,16),mode.equals("Spectate")?"Request":"Choose",()->{
+                    if(!p.net.online||!Circle.member(p,who)){p.info("Friend unavailable");return;}
+                    if(mode.equals("Spectate")){
+                        Object binding=p.net.mediaBinding(who);
+                        if(!p.net.boundMedia(new Wire.P("GAME",who,"GC:Q"),binding)){p.info("Couldn’t send request");return;}
+                        watchBinding=binding;watchSession++;watch=who;await=p.now+90000;feed=null;set(p,"Watch");
+                    }
                     else if(mode.equals("Share")){
                         String text=sending;p.thread(who);if(p.get("chat."+who).isBlank())p.inputs.put("chat."+who,text);else p.info("Finish your current draft first");
                     }else if(mode.equals("Challenge"))p.openAs("Play",who);
                     else{
-                        var values=new StringJoiner(",");for(int j=0;j<games.size();j++)values.add(""+val(p,"best"+j));
-                        p.net.game(who,"GC:S"+values);set(p,"");p.info("Personal bests sent");
+                        var values=new StringJoiner(",");
+                        for(int j=0;j<games.size();j++)values.add(""+Math.clamp(val(p,"best"+j),0,99999999));
+                        String data="GC:S"+values;
+                        if(!p.net.boundMedia(new Wire.P("GAME",who,data),p.net.mediaBinding(who))){
+                            p.info(p.net.cloudMode&&data.length()>200?"Scores not sent. Check both versions.":"Couldn’t send scores");return;
+                        }
+                        set(p,"");p.info("Personal bests queued");
                     }
                 });
                 y+=53;
@@ -196,11 +205,11 @@ final class GameCenter implements AutoCloseable {
                 card(p,p.displayPeer(asking),250,"Share game only for up to 5 min?","Observer");
                 long request=expire;
                 p.button("Decline",18,324,152,36,0x737989,()->{if(request==expire&&asking.equals(pending)){p.net.game(asking,"GC:X");pending="";}});
-                p.button("Allow",182,324,161,36,BLUE,()->{if(p.focused&&!p.net.incoming&&!p.alarm&&request==expire&&p.now<request&&Circle.online(p,asking)&&asking.equals(pending)&&current(p,asking,pendingBinding)){broadcast++;broadcastBinding=pendingBinding;viewer=asking;pending="";until=p.now+300000;}});
+                p.button("Allow",182,324,161,36,BLUE,()->{if(p.focused&&!p.net.incoming&&!p.alarm&&request==expire&&p.now<request&&Circle.connected(p,asking)&&asking.equals(pending)&&current(p,asking,pendingBinding)){broadcast++;broadcastBinding=pendingBinding;viewer=asking;pending="";until=p.now+300000;}});
             }else{
                 card(p,games.get(daily()),250,"Daily challenge   ·   Finish one round",today().equals(p.album.get("center.daily",""))?"Claimed":"+30 coins");
                 p.hit(14,250,332,69,()->choose(p,daily()));
-                if(!viewer.isEmpty())p.button("Stop sharing with "+p.displayPeer(viewer),15,325,330,37,RED,()->stop(p));
+                if(!viewer.isEmpty())p.button(p.fit("Stop sharing with "+p.displayPeer(viewer),302,-14),15,325,330,37,RED,()->stop(p));
                 else p.mid("Tap today’s challenge to play",180,344,14,p.sub);
             }
             p.row(372,"Four-player cup","Local",()->set(p,"Cup"));
@@ -225,7 +234,7 @@ final class GameCenter implements AutoCloseable {
             scores.forEach((who,values)->ranking.put(who,values[selection]));
             int y=285-p.scroll,place=0;
             for(var row:ranking.entrySet().stream().sorted(Map.Entry.<String,Integer>comparingByValue().reversed()).toList()){
-                place++;if(y>=270&&y<560){p.rect(15,y,330,44,13,p.tile);p.text(place+"    "+row.getKey(),32,y+22,-16,p.ink);p.right(""+row.getValue(),329,y+22,-16,p.accent);}y+=51;
+                place++;if(y>=270&&y<560){p.rect(15,y,330,44,13,p.tile);p.text(p.fit(place+"    "+p.displayPeer(row.getKey()),204,-16),32,y+22,-16,p.ink);p.right(""+row.getValue(),329,y+22,-16,p.accent);}y+=51;
             }p.limit=Math.max(0,y+p.scroll-580);return;
         }
         p.button(last.isEmpty()?"No replay yet":"Replay last round · "+replayGame,15,137,330,40,last.isEmpty()?0x767783:BLUE,()->{if(!last.isEmpty()){clipStart=p.now;set(p,"Replay");}});

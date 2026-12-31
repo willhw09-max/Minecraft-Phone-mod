@@ -25,7 +25,7 @@ final class Refresh {
             case "Call" -> animatedMedia?30:4;
             case "Webcam" -> 12;
             case "Video" -> animatedMedia?30:3;
-            case "Maps" -> 10;
+            case "Maps","Keybinds" -> 10;
             case "Snap","Thread","Assistant" -> animatedMedia?10:4;
             case "Clock","Weather","Music","Network","Wi-Fi","Messages","Contacts","Phone","FaceTime" -> 4;
             case "YouTube","TikTok" -> 3;
@@ -49,6 +49,22 @@ final class Refresh {
         return Math.max(1,(int)Math.ceil(640*Math.max(w/(wide?680:396),h/(wide?396:680))));
     }
     void reset(){next=period=0;}
+    // The encoder publishes our preview a second time in net.frames. Only draw it once.
+    static int callFrames(Phone p,int local){
+        int stamp=local;
+        for(String peer:p.net.participants)if(!peer.equals(p.net.me))
+            stamp=31*stamp+System.identityHashCode(p.net.frames.get(peer));
+        return stamp;
+    }
+    boolean callDue(long now,int fps,boolean immediate,boolean changed,long lastPaint){
+        int capped=Math.min(30,fps);
+        // An immediate fast animation/input paint must use the same cap as subsequent
+        // media paints. Switching the period from 60 to 30 on the next frame would force
+        // a second, redundant raster/upload even if only one millisecond elapsed.
+        if(immediate)return due(now,capped,true);
+        if(!changed&&now-lastPaint<250_000_000L)return false;
+        return due(now,capped);
+    }
     private long last;
     private double remainder;
     private String page;

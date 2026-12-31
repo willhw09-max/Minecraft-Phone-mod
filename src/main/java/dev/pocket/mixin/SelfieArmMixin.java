@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Override only the local avatar's spare arm, after vanilla animation (also applies to player armor). */
+/** Override only the local avatar's selected handset arm, after vanilla animation (also applies to player armor). */
 @Mixin(HumanoidModel.class)
 abstract class SelfieArmMixin {
     @Shadow @Final public ModelPart leftArm;
@@ -24,9 +24,17 @@ abstract class SelfieArmMixin {
     @Inject(method="setupAnim(Lnet/minecraft/client/renderer/entity/state/HumanoidRenderState;)V", at=@At("TAIL"))
     private void pocket$selfieArm(HumanoidRenderState humanoid, CallbackInfo ci){
         if(!(humanoid instanceof AvatarRenderState s) || s.isSpectator ||
-           !PocketClient.selfieActiveFor(s.id) ||
-           (s.isUsingItem&&s.useItemHand==InteractionHand.OFF_HAND))return;
-        boolean left=s.mainArm==HumanoidArm.RIGHT;
+           !PocketClient.selfieActiveFor(s.id))return;
+        // Bows and crossbows legitimately pose both arms; never replace the supporting arm.
+        if(SelfieGeometry.twoHandedPose(s.leftArmPose,s.rightArmPose))return;
+        boolean mainRight=s.mainArm==HumanoidArm.RIGHT;
+        SelfieGeometry.Hand selected=SelfieGeometry.poseHand(mainRight);
+        if(selected==SelfieGeometry.Hand.NONE)return;
+        boolean left=selected==SelfieGeometry.Hand.LEFT;
+        // Preserve real item models and vanilla use animation in whichever hand is chosen.
+        InteractionHand holding=left==mainRight?InteractionHand.OFF_HAND:InteractionHand.MAIN_HAND;
+        var item=left?s.leftHandItemStack:s.rightHandItemStack;
+        if(!SelfieGeometry.canPoseHand(item!=null&&!item.isEmpty(),s.isUsingItem&&s.useItemHand==holding))return;
         ModelPart arm=left?leftArm:rightArm;
         SelfieGeometry.Arm pose=SelfieGeometry.arm(s.xRot,s.yRot,left);
         float sign=left?1f:-1f;

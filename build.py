@@ -22,9 +22,9 @@ try:
     cls=[(p,out) for p in sorted(out.rglob('*.class'))]
     res=Path('src/main/resources')
     mod=[f for f in cls ]+[(p,res) for p in sorted(res.rglob('*')) if p.is_file()]
-    pack('Pocket-1.11.0.jar','',mod)
+    pack('Pocket-1.11.3.jar','',mod)
     pack('relay.jar','dev.pocket.Relay',[f for f in cls if f[0].name.startswith(('Wire','Relay'))])
-    print('Built Pocket-1.11.0.jar and relay.jar',flush=True)
+    print('Built Pocket-1.11.3.jar and relay.jar',flush=True)
     if '--test' in sys.argv:
         run(args+[os.pathsep.join([str(out),cp]),'-d',str(out),*map(str,sorted(Path('src/test/java').rglob('*.java')))],check=True)
         failed=[]

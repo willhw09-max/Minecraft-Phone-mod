@@ -1,5 +1,7 @@
 # Pair two phones
 
+> These steps describe older private connections. Pocket 1.11.3 uses [Pocket Cloud](CLOUD.md) in Wi-Fi & calling.
+
 For two friends on the same home network or a private VPN, a pairing code lets the phones reach each other directly. Each of you can keep hosting your own phone. You can play in different worlds. Joining the same Minecraft server by itself doesn’t connect your computers.
 
 If you’re in different places with no shared private network, use [Pocket Cloud](CLOUD.md) instead.

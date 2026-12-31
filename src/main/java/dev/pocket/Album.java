@@ -14,6 +14,7 @@ final class Album implements AutoCloseable {
     final List<BufferedImage> pics=new CopyOnWriteArrayList<>();
     final Map<BufferedImage,Path> photoPaths=Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<BufferedImage,PhotoDetails> details=Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<BufferedImage,String> fingerprints=Collections.synchronizedMap(new WeakHashMap<>());
     final ExecutorService io=Executors.newSingleThreadExecutor(r->Thread.ofPlatform().daemon().name("Pocket storage").unstarted(r));
     volatile String error="";
     volatile BufferedImage custom;
@@ -30,13 +31,15 @@ final class Album implements AutoCloseable {
                 for(Path file:stream.filter(p->p.getFileName().toString().endsWith(".png")).sorted(Comparator.reverseOrder()).limit(72).toList()){
                     try{
                         if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))continue;
+                        var capture=PhotoDetails.readBinding(file,true);
                         BufferedImage b=read(file);
                         if(b!=null){
-                            PhotoDetails capture=PhotoDetails.read(file);
+                            if(capture!=null&&!PhotoDetails.matches(file,capture.fingerprint()))capture=null;
+                            var modified=Files.getLastModifiedTime(file,LinkOption.NOFOLLOW_LINKS);
                             synchronized(this){
                                 if(photoPaths.containsValue(file))continue;
-                                photoPaths.put(b,file);
-                                if(capture!=null)details.put(b,capture);
+                                photoPaths.put(b,file);savedTimes.put(b,modified);
+                                bind(b,capture);
                                 if(!keep(b,false))break;
                             }
                         }
@@ -46,23 +49,34 @@ final class Album implements AutoCloseable {
         });
     }
     private final Map<BufferedImage,java.nio.file.attribute.FileTime> savedTimes=Collections.synchronizedMap(new WeakHashMap<>());
+    private void bind(BufferedImage image,PhotoDetails.Binding capture){
+        if(capture==null)return;
+        details.put(image,capture.facts());fingerprints.put(image,capture.fingerprint());
+    }
+    private void clearDetails(BufferedImage image){details.remove(image);fingerprints.remove(image);}
+    private void discardPhoto(BufferedImage image){
+        pics.remove(image);photoPaths.remove(image);savedTimes.remove(image);clearDetails(image);
+    }
     void updatePhoto(Path file)throws IOException{
         BufferedImage old=null;
         for(BufferedImage pic:pics)if(file.equals(pathOf(pic))){old=pic;break;}
         if(Files.notExists(file,LinkOption.NOFOLLOW_LINKS)){
-            if(old!=null){pics.remove(old);photoPaths.remove(old);details.remove(old);}
+            if(old!=null)discardPhoto(old);
             return;
         }
         checkedMedia(dir,"photos",file,".png");
         var modified=Files.getLastModifiedTime(file,LinkOption.NOFOLLOW_LINKS);
-        if(old!=null&&modified.equals(savedTimes.get(old)))return;
+        String prior=old==null?null:fingerprints.get(old);
+        if(old!=null&&modified.equals(savedTimes.get(old))&&(prior==null||PhotoDetails.matches(file,prior)))return;
+        var capture=PhotoDetails.readBinding(file,old==null);
         BufferedImage image=read(file);
-        if(image==null||!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))return;
+        if(image==null||!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)){
+            if(old!=null)discardPhoto(old);return;
+        }
+        if(capture!=null&&!PhotoDetails.matches(file,capture.fingerprint()))capture=null;
         savedTimes.put(image,modified);
-        if(old!=null){pics.remove(old);photoPaths.remove(old);details.remove(old);}
-        photoPaths.put(image,file);
-        PhotoDetails capture=PhotoDetails.read(file);
-        if(capture!=null)details.put(image,capture);
+        if(old!=null)discardPhoto(old);
+        photoPaths.put(image,file);bind(image,capture);
         keep(image,true);
     }
     void reload(){
@@ -73,23 +87,27 @@ final class Album implements AutoCloseable {
     }
     static BufferedImage read(Path path)throws IOException{
         try(ImageInputStream stream=ImageIO.createImageInputStream(path.toFile())){
-            if(stream==null)return null;
-            var readers=ImageIO.getImageReaders(stream);
-            if(!readers.hasNext())return null;
-            ImageReader r=readers.next();
-            try{
-                r.setInput(stream);
-                int w=r.getWidth(0),h=r.getHeight(0);if(w<=0||h<=0||w>8192||h>8192||(long)w*h>32_000_000)return null;
-                var p=r.getDefaultReadParam();int sample=Math.max(1,(Math.max(w,h)+1279)/1280);
-                p.setSourceSubsampling(sample,sample,0,0);
-                return r.read(0,p);
-            }finally{r.dispose();}
+            return preview(stream);
         }
+    }
+    static BufferedImage preview(ImageInputStream stream)throws IOException{
+        if(stream==null)return null;
+        var readers=ImageIO.getImageReaders(stream);
+        if(!readers.hasNext())return null;
+        ImageReader r=readers.next();
+        try{
+            r.setInput(stream);
+            int w=r.getWidth(0),h=r.getHeight(0);if(w<=0||h<=0||w>8192||h>8192||(long)w*h>32_000_000)return null;
+            var p=r.getDefaultReadParam();int sample=Math.max(1,(Math.max(w,h)+1279)/1280);
+            p.setSourceSubsampling(sample,sample,0,0);
+            return r.read(0,p);
+        }finally{r.dispose();}
     }
     String get(String k,String fallback){return prefs.getProperty(k,fallback);}
     boolean yes(String k){return Boolean.parseBoolean(get(k,"false"));}
     void set(String key,Object value){
-        prefs.setProperty(key,String.valueOf(value));var snap=(Properties)prefs.clone();
+        if(value==null)prefs.remove(key);else prefs.setProperty(key,String.valueOf(value));
+        var snap=(Properties)prefs.clone();
         io.execute(()->{
             try{
                 Path tmp=dir.resolve("phone.properties.tmp");
@@ -120,7 +138,7 @@ final class Album implements AutoCloseable {
     PhotoDetails detailsOf(BufferedImage image){return details.get(image);}
     void forgetLocation(BufferedImage image,Path path)throws IOException{
         PhotoDetails.remove(path);
-        details.remove(image);
+        clearDetails(image);
     }
     void restored(Path path,BufferedImage image){photoPaths.put(image,path);keep(image,true);}
     // The UI can only remove an exact local camera-roll or vault file, never an
@@ -140,7 +158,7 @@ final class Album implements AutoCloseable {
         Path file=checkedMedia(dir,"photos",actual,".png");
         forgetLocation(image,file);
         Files.delete(file);
-        pics.remove(image);photoPaths.remove(image);
+        discardPhoto(image);
     }
     void save(BufferedImage image,boolean wallpaper){
         save(image,wallpaper,null);
@@ -160,17 +178,19 @@ final class Album implements AutoCloseable {
         else{photoPaths.put(image,path);if(capture!=null)details.put(image,capture);keep(image,true);}
         io.execute(()->{
             Path temp=null;
+            String fingerprint=null;
             try{
                 temp=Files.createTempFile(path.getParent(),"pocket-",".tmp");
                 if(!ImageIO.write(image,"png",temp.toFile()))throw new IOException("PNG encoding error");
+                if(capture!=null&&!wallpaper)try{fingerprint=PhotoDetails.fingerprint(temp);}catch(IOException ignored){}
                 replace(temp,path);
                 if(!wallpaper)try{savedTimes.put(image,Files.getLastModifiedTime(path));}catch(IOException ignored){}
             }catch(IOException e){
-                if(!wallpaper){pics.remove(image);photoPaths.remove(image);details.remove(image);}
+                if(!wallpaper)discardPhoto(image);
                 error="Could not write image";return;
             }finally{if(temp!=null)try{Files.deleteIfExists(temp);}catch(IOException ignored){}}
-            if(capture!=null&&!wallpaper)try{capture.write(path);}
-            catch(IOException e){error="Saved photo without location details";}
+            if(capture!=null&&!wallpaper)try{capture.write(path,fingerprint);fingerprints.put(image,fingerprint);}
+            catch(IOException e){clearDetails(image);error="Saved photo without location details";}
         });
     }
     Path exportScreenshot(BufferedImage image)throws IOException{
@@ -181,14 +201,30 @@ final class Album implements AutoCloseable {
         if(!Files.isDirectory(folder,LinkOption.NOFOLLOW_LINKS)||!folder.toRealPath().equals(root.toRealPath().resolve("screenshots")))
             throw new IOException("Screenshots folder unavailable");
         Path original=pathOf(image);
-        if(original!=null)original=checkedMedia(dir,"photos",original,".png");
+        String expected=fingerprints.get(image);
         Path output=folder.resolve("Pocket-"+UUID.randomUUID()+".png");
-        // Preserve full-resolution local captures. Incoming images are encoded from pixels.
-        if(original!=null&&detailsOf(image)!=null)Files.copy(original,output);
-        else try(var out=Files.newOutputStream(output,StandardOpenOption.CREATE_NEW)){
-            if(!ImageIO.write(image,"png",out))throw new IOException("PNG encoding error");
-        }
-        return output;
+        Path temp=Files.createTempFile(folder,".pocket-export-",".tmp");
+        try{
+            boolean copied=false;
+            // Preserve full resolution only when the copied bytes are the same capture
+            // displayed in the selected image. A replaced/missing file must never be exported.
+            if(original!=null&&expected!=null)try{
+                original=checkedMedia(dir,"photos",original,".png");
+                try(var in=Files.newInputStream(original,LinkOption.NOFOLLOW_LINKS);
+                    var out=Files.newOutputStream(temp,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE)){
+                    byte[] buffer=new byte[65536];long count=0;
+                    for(int n;(n=in.read(buffer))!=-1;){
+                        count+=n;if(count>PhotoDetails.MAX_PNG_BYTES)throw new IOException("Photo is too large");
+                        out.write(buffer,0,n);
+                    }
+                }
+                copied=PhotoDetails.matches(temp,expected);
+            }catch(IOException|RuntimeException ignored){}
+            if(!copied)try(var out=Files.newOutputStream(temp,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE)){
+                if(!ImageIO.write(image,"png",out))throw new IOException("PNG encoding error");
+            }
+            Files.move(temp,output);return output;
+        }finally{Files.deleteIfExists(temp);}
     }
     @Override public void close(){
         io.shutdown();

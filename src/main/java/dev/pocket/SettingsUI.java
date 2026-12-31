@@ -26,7 +26,7 @@ final class SettingsUI {
     private List<Group> groups(Phone p){
         return List.of(
             new Group("BASICS",List.of(
-                route("wifi","Wi-Fi & calling",p.net.online?"Connected":"Set up","internet network phone face time relay pair friends code discord cloud",0x007aff,()->p.open("Wi-Fi")),
+                route("wifi","Wi-Fi & calling",p.net.online?"Connected":"Set up","internet network phone face time friends code discord cloud",0x007aff,()->p.open("Wi-Fi")),
                 route("guide","User Guide","","help manual how to instructions tips phone guide controls discord recovery troubleshooting",0xf28a24,()->p.open("User Guide"))
             )),
             new Group("DISPLAY & APPEARANCE",List.of(
@@ -52,6 +52,7 @@ final class SettingsUI {
                 route("bell","Notification Center","","unread clear inbox activity alerts",0x4853da,()->p.open("Notification Center")),
                 route("wall","Home & appearance","","folders move wallpaper widgets shortcuts",0x2778ff,()->p.open("Appearance")),
                 route("lock","Passcode","","pin screen lock",0x24a770,()->p.open("Passcode")),
+                route("keys","Keybinds","","bindings keyboard mouse shortcuts unused controls conflict input",0x3666ae,()->p.open("Keybinds")),
                 route("display","Performance","","battery refresh fps diagnostics",0x904db5,()->p.open("Performance"))
             ))
         );
@@ -72,8 +73,8 @@ final class SettingsUI {
         if(query.isEmpty()){
             p.rect(15,y,330,64,12,p.tile);
             p.person(p.net.me,48,y+32,23);
-            p.text(p.fit(p.net.me,246,-17),82,y+22,-17,p.ink);
-            p.text(p.net.online?(p.net.cloudMode?"Pocket Cloud   ·   "+Phone.formatNumber(p.net.number):"Private network"):"Offline",82,y+43,14,p.sub);
+            p.text(p.fit(p.displayPeer(p.net.me),246,-17),82,y+22,-17,p.ink);
+            p.text(p.net.online?(p.net.cloudMode?"Pocket Cloud   ·   "+Phone.formatNumber(p.net.number):"Connected"):"Offline",82,y+43,14,p.sub);
             p.right("›",330,y+31,23,p.sub);
             if(y+64>TOP)p.hit(15,Math.max(TOP,y),330,y+64-Math.max(TOP,y),()->p.open("Wi-Fi"));
             y+=80;
@@ -152,6 +153,11 @@ final class SettingsUI {
         Graphics2D q=(Graphics2D)p.g.create();
         q.translate(x,y);q.setColor(Color.WHITE);q.setStroke(new BasicStroke(1.7f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
         switch(type){
+            case "keys" -> {
+                q.drawRoundRect(4,7,20,14,3,3);
+                for(int row=0;row<2;row++)for(int k=0;k<5;k++)q.fillRect(7+3*k,10+row*3,2,2);
+                q.drawLine(10,18,18,18);
+            }
             case "guide" -> {
                 Path2D book=new Path2D.Double();
                 book.moveTo(14,8);book.quadTo(10,5,4.5,6.5);book.lineTo(4.5,20);

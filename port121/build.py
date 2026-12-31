@@ -1,12 +1,25 @@
 """Run python port121/deps.py once, then python port121/build.py --probe."""
 import argparse, sys, json, os, shutil, subprocess, tempfile, zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from deps import root, d, tool, remap
 
 port=root/'port121'
-build=root/'build'
+build=Path(os.environ.get('POCKET_PORT121_OUTPUT',root/'build')).resolve()
 build.mkdir(exist_ok=True)
-output=build/'Pocket-1.11.0-mc1.21.11.jar'
+output=build/'Pocket-1.11.3-mc1.21.11.jar'
+@contextmanager
+def workspace():
+    # Java can create fixture names beyond MAX_PATH before a non-long-path-aware
+    # Windows Python walks the tree. Keep the extended prefix local to tempfile
+    # so it can also remove those files. Java and Fabric get ordinary paths.
+    directory=str(build)
+    if os.name=='nt' and not directory.startswith('\\\\?\\'):
+        directory=('\\\\?\\UNC\\'+directory[2:] if directory.startswith('\\\\')
+                   else '\\\\?\\'+directory)
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        yield build/Path(temp).name
+
 def cp(*entries):return os.pathsep.join(map(str,entries))
 def javac(dest,libs,sources):
     sources=list(map(Path,sources))
@@ -33,7 +46,7 @@ def assemble(tmp):
         path=classes/name
         data=json.loads(path.read_text('utf8'))
         if name=='fabric.mod.json':
-            data.update(version='1.11.0',depends={'minecraft':'1.21.11','fabricloader':'>=0.20.1','fabric-api':'>=0.141.7','java':'>=21'})
+            data.update(version='1.11.3',depends={'minecraft':'1.21.11','fabricloader':'>=0.20.1','fabric-api':'>=0.141.7','java':'>=21'})
         else:data['compatibilityLevel']='JAVA_21'
         path.write_text(json.dumps(data,indent=2)+'\n','utf8')
     with zipfile.ZipFile(tmp/'named.jar','w',zipfile.ZIP_DEFLATED) as z:
@@ -53,6 +66,7 @@ def tests(tmp):
         for f in sorted(compiled.rglob('*.class')):z.write(f,f.relative_to(compiled).as_posix())
     remap(tmp/'checks-named.jar',tmp/'checks.jar','named','intermediary',libs)
     runtime=cp(tmp/'checks.jar',tmp/'production.jar',d/'runtime.jar',d/'lib/*',d/'loader.jar',d/'api.jar')
+    (tmp/'build').mkdir(exist_ok=True)
     failures=[]
     for name in SUITES:
         props=['-Djava.awt.headless=true']
@@ -61,7 +75,7 @@ def tests(tmp):
             hosts=tmp/'loopback.hosts'
             hosts.write_text('127.0.0.1 relay.pocket.test localhost\n',encoding='ascii')
             props.append('-Djdk.net.hosts.file='+str(hosts.resolve()))
-        result=subprocess.run([tool('java'),*props,'-cp',runtime,'dev.pocket.'+name,*extra],cwd=root,timeout=110)
+        result=subprocess.run([tool('java'),*props,'-cp',runtime,'dev.pocket.'+name,*extra],cwd=tmp,timeout=110)
         if result.returncode:failures.append(name)
     if failures:raise RuntimeError('Failed tests '+', '.join(failures))
     print(len(SUITES),'production tests passed',flush=True)
@@ -73,8 +87,9 @@ def probe(tmp,jar):
             if line.startswith('c\t'):
                 _,_,runtime,named=line.rstrip('\n').split('\t')
                 names[named]=runtime.replace('/','.')
-    handlers={'renderer/entity/player/AvatarRenderer':'showHandset','model/HumanoidModel':'selfieArm','Camera':'selfieDistance',
-              'gui/Gui':'Gui,focused','renderer/GameRenderer':'Camera,fov,gui'}
+    handlers={'renderer/entity/player/AvatarRenderer':'showHandset','model/HumanoidModel':'selfieArm','Camera':'selfieDistance,actualSelfieDistance,selfieHandYaw',
+              'Options':'borrowCamera','renderer/ItemInHandRenderer':'heldBareArm',
+              'gui/Gui':'Gui,focused','renderer/GameRenderer':'Camera,fov,gui,clearAbandoned,levelEntry,begin,restore,restoreFallback,skipBorrowedScreenshot'}
     args=[names['net/minecraft/client/'+k]+'='+v for k,v in handlers.items()]
     out=tmp/'probe'
     javac(out,cp(d/'loader.jar'),[port/'PortProbe.java'])
@@ -96,8 +111,7 @@ if __name__=='__main__':
     parser.add_argument('--test',action='store_true')
     parser.add_argument('--verify',type=Path,help='Probe existing production jar without rebuilding')
     opt=parser.parse_args()
-    with tempfile.TemporaryDirectory(dir=build) as temp:
-        tmp=Path(temp)
+    with workspace() as tmp:
         if opt.verify:probe(tmp,opt.verify.resolve())
         else:
             assemble(tmp)

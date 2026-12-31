@@ -26,7 +26,7 @@ final class Motion {
         from=p.page;to=next;backwards=back;wasWide=p.wide();
         boolean launch=from.equals("Home"),close=next.equals("Home");
         duration=from.equals("Lock")&&close?315:close||launch?245:200;
-        if(!from.equals(p.paintedPage)||privateScreen(from)||next.equals("Lock")||next.equals("Passcode")||p.net.incoming){
+        if(!from.equals(p.paintedPage)||privateScreen(from)||next.equals("Lock")||next.equals("Passcode")||PhotoAlbums.privatePage(next)||p.net.incoming){
             old=null;duration=145;return;
         }
         Point a=anchor(p,launch?next:from);

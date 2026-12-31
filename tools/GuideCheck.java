@@ -55,7 +55,7 @@ public class GuideCheck{
                 p.scroll=p.limit;draw();var link=p.hits.stream().filter(h->h.box().getX()==15&&h.box().getWidth()==330).findFirst().orElseThrow();
                 tap(120,(int)link.box().getCenterY());check(p.page.equals("Phone"),"Open Phone link");p.back();draw();check(p.page.equals("Guide article"),"return from link");
                 p.inputs.clear();
-                strip("guide"+suffix,"Settings","User Guide","!Connect with Discord","!Find or restore");
+                strip("guide"+suffix,"Settings","User Guide","!Use the phone in hand","!FaceTime video quality");
                 strip("apps"+suffix,"Home","Contacts","Messages","App Store");
                 strip("apps2"+suffix,"Wi-Fi","Phone","Keypad","Clock");
                 strip("apps3"+suffix,"Search","New Contact","Wallpaper","Blocked");

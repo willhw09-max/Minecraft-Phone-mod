@@ -13,10 +13,15 @@ import static dev.pocket.Display.*;
 /** Local, explicitly saved notes. No note content or coordinates are sent to the relay. */
 final class NotesUI {
     static final String TITLE="notes.title", BODY="notes.body", PREF="notes.data";
-    static final int MAX_NOTES=80, MAX_TITLE=80, MAX_BODY=1200;
+    // Assistant can return a full-length reply followed by a truncation marker.
+    static final int MAX_NOTES=80, MAX_TITLE=80, MAX_BODY=AssistantUI.MAX_REPLY+1;
+    // Modified UTF-8 uses up to 3 bytes per code unit, then Base64 adds a third.
+    private static final int MAX_ENCODED=4*MAX_NOTES*(MAX_TITLE+MAX_BODY+96);
     static final int GOLD=0xc18b00;
     enum Kind { TEXT, TODO, LOCATION }
     record Note(String id,Kind kind,String title,String body,long updated,boolean done){}
+    record Draft(Note original,Kind kind,boolean done,String title,String body,String focus,boolean select,int scroll){}
+    private Note original;
     private static final DateTimeFormatter DATE=DateTimeFormatter.ofPattern("MMM d").withZone(ZoneId.systemDefault());
     private final List<Note> notes=new ArrayList<>();
     private boolean loaded,unreadable,confirmDelete,done;
@@ -44,7 +49,7 @@ final class NotesUI {
     }
     static List<Note> decode(String raw)throws IOException{
         // A malformed file is kept intact, rather than overwriting the user's stored notes.
-        if(raw.length()>600_000)throw new IOException("Notes data is too large");
+        if(raw.length()>MAX_ENCODED)throw new IOException("Notes data is too large");
         List<Note> result=new ArrayList<>();
         Set<String> ids=new HashSet<>();
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(raw)))){
@@ -72,8 +77,24 @@ final class NotesUI {
         }catch(IOException e){p.info("Could not save notes");return false;}
     }
     void draftAssistant(Phone p,String title,String answer){
+        if(answer.length()>MAX_BODY||title.length()>MAX_TITLE){p.info("Answer too long for one note");return;}
         ensure(p);openEditor(p,null,Kind.TEXT);
-        if(p.page.equals("Edit Note")){p.inputs.put(TITLE,title.substring(0,Math.min(MAX_TITLE,title.length())));p.inputs.put(BODY,answer.substring(0,Math.min(MAX_BODY,answer.length())));p.input=BODY;p.select=false;}
+        if(p.page.equals("Edit Note")){p.inputs.put(TITLE,title);p.inputs.put(BODY,answer);p.input=BODY;p.select=false;}
+    }
+    Draft snapshot(Phone p){
+        return new Draft(original,kind,done,p.get(TITLE),p.get(BODY),p.input,p.select,p.scroll);
+    }
+    void restore(Phone p,Draft draft){
+        // The same note may have been updated or deleted while a second editor was open.
+        original=draft.original();
+        if(original!=null&&!notes.contains(original)){
+            original=null;
+            p.info("Note changed. Save this draft as a new note.");
+        }
+        editing=original==null?"":original.id();
+        kind=draft.kind();done=draft.done();confirmDelete=false;
+        p.inputs.put(TITLE,draft.title());p.inputs.put(BODY,draft.body());
+        lastBody=draft.body();p.input=draft.focus();p.select=draft.select();p.scroll=draft.scroll();
     }
     private void openEditor(Phone p,Note n,Kind k){
         if(unreadable){p.info("Cannot read your notes");return;}
@@ -83,13 +104,13 @@ final class NotesUI {
             xyz=Objects.toString(p.location.get(),"");
             if(xyz.isBlank()){p.info("No current world location");return;}
         }
-        editing=n==null?"":n.id(); kind=n==null?k:n.kind(); done=n!=null&&n.done();confirmDelete=false;
+        original=n;editing=n==null?"":n.id(); kind=n==null?k:n.kind(); done=n!=null&&n.done();confirmDelete=false;
         p.inputs.put(TITLE,n==null?(k==Kind.LOCATION?"Saved location":""):n.title());
         p.inputs.put(BODY,n==null?xyz:n.body());
         lastBody=p.get(BODY); p.open("Edit Note");p.input=n==null&&k!=Kind.LOCATION?TITLE:BODY;p.select=false;
     }
     private void clearEditor(Phone p){
-        p.inputs.remove(TITLE);p.inputs.remove(BODY);p.input="";p.select=false;confirmDelete=false;
+        p.inputs.remove(TITLE);p.inputs.remove(BODY);p.input="";p.select=false;confirmDelete=false;original=null;editing="";
     }
     private void cancel(Phone p){clearEditor(p);p.back();}
     private void save(Phone p){

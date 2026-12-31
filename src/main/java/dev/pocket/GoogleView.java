@@ -19,9 +19,23 @@ final class GoogleView implements AutoCloseable {
     static final int MAX_IMAGE_BYTES=3_000_000, MAX_IMAGE_BASE64=4_000_000;
     static final HttpClient HTTP=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).proxy(ProxySelector.of(null)).build();
     static URI searchUrl(String query){return URI.create("https://www.google.com/search?hl=en&q="+URLEncoder.encode(query.strip(),java.nio.charset.StandardCharsets.UTF_8));}
+    /** Player commands have no text payload. They never enter the browser's typing path. */
+    enum PlayerKey {
+        TOGGLE("k","KeyK",75,0), SPACE(" ","Space",32,0),
+        NEXT("N","KeyN",78,8), PREVIOUS("P","KeyP",80,8),
+        FORWARD("l","KeyL",76,0), REWIND("j","KeyJ",74,0),
+        UP("ArrowUp","ArrowUp",38,0), DOWN("ArrowDown","ArrowDown",40,0);
+        final String key,code;
+        final int vk,modifiers;
+        PlayerKey(String key,String code,int vk,int modifiers){
+            this.key=key;this.code=code;this.vk=vk;this.modifiers=modifiers;
+        }
+    }
     interface View extends AutoCloseable {
         void search(URI uri);
         void click(int x,int y);
+        default void drag(int x,int y,int endX,int endY){click(endX,endY);}
+        default long revision(){return 0;}
         void scroll(double n);
         BufferedImage frame();
         String status();
@@ -31,11 +45,58 @@ final class GoogleView implements AutoCloseable {
         default boolean failed(){return false;}
         default void text(String value){}
         default void key(int key,boolean ctrl,String paste){}
+        default boolean playerKey(PlayerKey key){return false;}
         default void zoom(int step){}
         default boolean highDetail(){return true;}
         default void toggleDetail(){}
         default void close(){}
     }
+    // Match input to the view, navigation and coordinate map actually drawn on the phone.
+    // Comparing image identity alone would reject every tap on a moving video.
+    static final class Surface {
+        private View painted;
+        private long revision;
+        private URI address;
+        private int x,y;
+        private boolean pressed;
+        BufferedImage draw(View view){
+            painted=null;
+            if(view==null)return null;
+            synchronized(view){
+                BufferedImage img=view.frame();
+                if(img!=null){
+                    painted=view;revision=view.revision();address=view.currentUrl();
+                }
+                return img;
+            }
+        }
+        boolean valid(View v){
+            return v!=null&&v==painted&&v.frame()!=null&&revision==v.revision()&&Objects.equals(address,v.currentUrl());
+        }
+        void begin(Phone phone,View view,String field,int px,int py){
+            pressed=false;
+            if(!valid(view))return;
+            x=px;y=py;pressed=true;phone.input=field;phone.select=false;phone.dragging=true;
+            startView=view;startRevision=revision;startAddress=address;
+        }
+        private View startView;
+        private long startRevision;
+        private URI startAddress;
+        void end(View v,int px,int py,boolean verticalSwipe){
+            if(!pressed)return;
+            pressed=false;
+            if(v==null||v!=startView||startRevision!=revision||!Objects.equals(address,startAddress))return;
+            synchronized(v){
+                if(!valid(v)||px<0||px>=WIDTH||py<0||py>=HEIGHT)return;
+                int dx=Math.abs(px-x),dy=Math.abs(py-y);
+                if(verticalSwipe&&dy>24&&dy>dx)v.scroll(py<y?-3:3);
+                else if(dx>=5||dy>=5)v.drag(x,y,px,py);
+                else v.click(x,y);
+            }
+        }
+        void clear(){painted=startView=null;pressed=false;address=startAddress=null;}
+    }
+    final Surface surface=new Surface();
     static final class Browser implements View {
         static final long MS=1_000_000L;
         final ArrayBlockingQueue<Command> commands=new ArrayBlockingQueue<>(128);
@@ -46,7 +107,9 @@ final class GoogleView implements AutoCloseable {
         private record Shot(long revision,long start,CDP.Request request){}
         final java.util.concurrent.atomic.AtomicInteger wheel=new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicBoolean repaint=new java.util.concurrent.atomic.AtomicBoolean();
-        record Command(String method,JsonObject params){}
+        record Command(String method,JsonObject params,long revision){}
+        private volatile long layout;
+        public long revision(){return layout;}
         volatile BufferedImage frame;
         volatile int sourceWidth,sourceHeight;
         volatile String status="Starting private browser...";
@@ -85,13 +148,13 @@ final class GoogleView implements AutoCloseable {
         }
         private void queue(String method,JsonObject args){
             if(closed||failed)return;
-            if(!commands.offer(new Command(method,args)))status="Browser busy. Try the last action again.";
+            if(!commands.offer(new Command(method,args,layout)))status="Browser busy. Try the last action again.";
             else if(status.startsWith("Browser busy"))status="";
         }
         public boolean failed(){return failed;}
         public void reload(){if(frame!=null)queue("Pocket.reload",obj());}
         private synchronized void invalidateFrame(){
-            generation.incrementAndGet();pushed.set(null);frame=null;lastPaint=0;
+            generation.incrementAndGet();layout++;pushed.set(null);frame=null;lastPaint=0;wheel.set(0);
         }
         public void search(URI uri){
             if(closed||failed)return;synchronized(commands){commands.clear();}wheel.set(0);invalidateFrame();manualZoom=false;status="Loading "+service+"...";current=uri;
@@ -103,6 +166,11 @@ final class GoogleView implements AutoCloseable {
             CaptureMap m=mapping;
             if(m.contains(x,y))queue("Pocket.click",obj("x",m.x(x),"y",m.y(y)));
         }
+        public void drag(int x,int y,int endX,int endY){
+            CaptureMap m=mapping;
+            if(frame!=null&&!closed&&m.contains(x,y)&&m.contains(endX,endY))
+                queue("Pocket.click",obj("x",m.x(x),"y",m.y(y),"toX",m.x(endX),"toY",m.y(endY)));
+        }
         public void scroll(double n){
             if(frame==null||closed||!Double.isFinite(n))return;
             int amount=(int)Math.clamp(-n*120,-720,720);
@@ -111,17 +179,39 @@ final class GoogleView implements AutoCloseable {
         public BufferedImage frame(){return frame;}
         public String status(){return status;}
         public URI currentUrl(){return current;}
+        public synchronized boolean playerKey(PlayerKey key){
+            URI address=current;
+            if(!video||closed||failed||frame==null||address==null)return false;
+            if(service.equals("TikTok")?!TikTokUI.allowed(address):!YouTubeUI.youtubeUrl(address))return false;
+            var args=obj("key",key.key,"code",key.code,"vk",key.vk,"modifiers",key.modifiers,
+                    "address",address.toString());
+            if(commands.offer(new Command("Pocket.player",args,layout)))return true;
+            status="Browser busy. Try the last action again.";return false;
+        }
         public void back(){if(frame!=null)queue("Pocket.back",obj());}
         public void text(String value){
             if(frame==null||closed||value==null)return;
-            // This is only text explicitly typed/pasted by the player into a clicked page, not a DOM script.
+            // Typed player shortcuts must also insert exactly one character in a focused form.
+            if(video&&(value.equals(" ")||value.equals("k")||value.equals("K"))){
+                boolean space=value.equals(" ");
+                queue("Pocket.key",obj("key",value,"code",space?"Space":"KeyK","vk",space?32:75,"modifiers",value.equals("K")?8:0));
+                return;
+            }
+            // Text is inserted only after the player selected a web page.
             String safe=value.replaceAll("\\p{Cntrl}","");
             if(safe.length()>8192)safe=safe.substring(0,Character.isHighSurrogate(safe.charAt(8191))?8191:8192);
             if(!safe.isEmpty())queue("Input.insertText",obj("text",safe));
         }
         public void key(int key,boolean ctrl,String paste){
             if(frame==null||closed)return;
-            if(ctrl&&key==86){text(paste);return;}
+            if(ctrl&&key==86){
+                if(paste!=null){
+                    String clip=paste.replaceAll("\\p{Cntrl}","");
+                    if(clip.length()>8192)clip=clip.substring(0,Character.isHighSurrogate(clip.charAt(8191))?8191:8192);
+                    if(!clip.isEmpty())queue("Input.insertText",obj("text",clip));
+                }
+                return;
+            }
             String name=switch(key){case 257->"Enter";case 258->"Tab";case 259->"Backspace";
                 case 260->"Insert";case 261->"Delete";case 262->"ArrowRight";case 263->"ArrowLeft";
                 case 264->"ArrowDown";case 265->"ArrowUp";case 268->"Home";case 269->"End";
@@ -181,7 +271,8 @@ final class GoogleView implements AutoCloseable {
             sourceWidth=img.getWidth();sourceHeight=img.getHeight();
             double ratio=Math.min(WIDTH/(double)img.getWidth(),HEIGHT/(double)img.getHeight());
             int width=(int)Math.round(img.getWidth()*ratio),height=(int)Math.round(img.getHeight()*ratio);
-            mapping=new CaptureMap((WIDTH-width)/2,(HEIGHT-height)/2,width,height,Math.clamp(scale,0.1,5),visualOffsetX,visualOffsetY);
+            CaptureMap next=new CaptureMap((WIDTH-width)/2,(HEIGHT-height)/2,width,height,Math.clamp(scale,0.1,5),visualOffsetX,visualOffsetY);
+            if(!next.equals(mapping)){layout++;mapping=next;}
             frame=fitFrame(img);lastPaint=System.nanoTime();
             if(status.startsWith("Loading")||status.startsWith("Waiting"))status="";
         }
@@ -265,6 +356,8 @@ final class GoogleView implements AutoCloseable {
                         }
                     }
                     if(action!=null){
+                        if(action.method().equals("Pocket.click")&&action.revision()!=layout)continue;
+                        try{
                         switch(action.method()){
                             case "Pocket.reload" -> {
                                 stage="refresh";invalidateFrame();status="Loading "+service+"...";
@@ -283,10 +376,19 @@ final class GoogleView implements AutoCloseable {
                             }
                             case "Pocket.click" -> {
                                 double x=action.params().get("x").getAsDouble(),y=action.params().get("y").getAsDouble();
-                                // Include button state explicitly; Chromium uses it for pointer/click dispatch.
-                                page.call("Input.dispatchMouseEvent",obj("type","mouseMoved","buttons",0,"x",x,"y",y),1800);
-                                page.call("Input.dispatchMouseEvent",obj("type","mousePressed","button","left","buttons",1,"clickCount",1,"x",x,"y",y),1800);
-                                page.call("Input.dispatchMouseEvent",obj("type","mouseReleased","button","left","buttons",0,"clickCount",1,"x",x,"y",y),1800);
+                                double ex=action.params().has("toX")?action.params().get("toX").getAsDouble():x;
+                                double ey=action.params().has("toY")?action.params().get("toY").getAsDouble():y;
+                                page.call("Input.dispatchMouseEvent",obj("type","mouseMoved","buttons",0,"x",x,"y",y),3200);
+                                if(action.revision()!=layout)break;
+                                try{
+                                    page.call("Input.dispatchMouseEvent",obj("type","mousePressed","button","left","buttons",1,"clickCount",1,"x",x,"y",y),3200);
+                                    if(x!=ex||y!=ey)for(int step=1;step<=5&&action.revision()==layout;step++){
+                                        page.call("Input.dispatchMouseEvent",obj("type","mouseMoved","button","left","buttons",1,
+                                                "x",x+(ex-x)*step/5,"y",y+(ey-y)*step/5),3200);
+                                    }
+                                }finally{
+                                    page.call("Input.dispatchMouseEvent",obj("type","mouseReleased","button","left","buttons",0,"clickCount",1,"x",ex,"y",ey),3200);
+                                }
                                 activity(1500);fitPending=true;repaint.set(true);nextHistory=Math.min(nextHistory,System.nanoTime()+300*MS);
                             }
                             case "Pocket.quality" -> {
@@ -296,13 +398,17 @@ final class GoogleView implements AutoCloseable {
                                 nextStream=0;awaitingPaint=0;
                                 nextCaptureFloor=nextShot=System.nanoTime();activity(1600);repaint.set(true);
                             }
-                            case "Pocket.key" -> {
+                            case "Pocket.key","Pocket.player" -> {
+                                boolean player=action.method().equals("Pocket.player");
+                                if(player&&(frame==null||layout!=action.revision()||
+                                        !action.params().get("address").getAsString().equals(String.valueOf(current))))break;
                                 String key=action.params().get("key").getAsString(),code=action.params().get("code").getAsString();
                                 int vk=action.params().get("vk").getAsInt(),mods=action.params().get("modifiers").getAsInt();
-                                JsonObject down=obj("type","keyDown","key",key,"code",code,"windowsVirtualKeyCode",vk,"modifiers",mods);
+                                JsonObject down=obj("type",player?"rawKeyDown":"keyDown","key",key,"code",code,"windowsVirtualKeyCode",vk,"modifiers",mods);
+                                if(!player&&(code.equals("Space")||code.equals("KeyK")))down.addProperty("text",key);
                                 if(key.equals("Enter")&&mods==0)down.addProperty("text","\r");
-                                page.call("Input.dispatchKeyEvent",down,1200);
-                                page.call("Input.dispatchKeyEvent",obj("type","keyUp","key",key,"code",code,"windowsVirtualKeyCode",vk,"modifiers",mods),1200);
+                                try{page.call("Input.dispatchKeyEvent",down,3200);}
+                                finally{page.call("Input.dispatchKeyEvent",obj("type","keyUp","key",key,"code",code,"windowsVirtualKeyCode",vk,"modifiers",mods),3200);}
                                 activity(1400);repaint.set(true);
                             }
                             case "Pocket.zoom" -> {
@@ -321,7 +427,7 @@ final class GoogleView implements AutoCloseable {
                                             &&text.length()+commands.peek().params().get("text").getAsString().length()<=8192)
                                         text.append(commands.remove().params().get("text").getAsString());
                                 }
-                                page.call(action.method(),obj("text",text.toString()),1200);activity(1400);repaint.set(true);
+                                page.call(action.method(),obj("text",text.toString()),3200);activity(1400);repaint.set(true);
                             }
                             case "Page.navigate" -> {
                                 // Search already clears pending commands. Never poll an unrelated input here.
@@ -334,6 +440,12 @@ final class GoogleView implements AutoCloseable {
                                 nextShot=queuedAt;nextHistory=0;fitPending=true;repaint.set(true);
                             }
                             default -> page.call(action.method(),action.params());
+                        }
+                        }catch(TimeoutException slow){
+                            if(action.method().equals("Page.navigate")||frame==null)throw slow;
+                            // A delayed input may already have executed. Never replay a form submission.
+                            status="Browser busy. Check the page before retrying.";
+                            nextHistory=nextShot=nextCaptureFloor=0;activity(1800);repaint.set(true);
                         }
                     }
                     if(navigation!=null){
@@ -360,7 +472,8 @@ final class GoogleView implements AutoCloseable {
                     if(delta!=0&&started&&!closed){
                         // Burst wheel events are coalesced into one dispatch instead of blocking capture behind many stale scroll events.
                         CaptureMap m=mapping;
-                        page.call("Input.dispatchMouseEvent",obj("type","mouseWheel","x",m.x(m.left()+m.width()/2),"y",m.y(m.top()+m.height()/2),"deltaX",0,"deltaY",delta),1800);
+                        try{page.call("Input.dispatchMouseEvent",obj("type","mouseWheel","x",m.x(m.left()+m.width()/2),"y",m.y(m.top()+m.height()/2),"deltaX",0,"deltaY",delta),3200);}
+                        catch(TimeoutException slow){status="Browser busy. Check the page before retrying.";}
                         if(manualZoom){fitPending=true;nextFit=0;}
                         activity(1600);repaint.set(true);
                     }
@@ -413,7 +526,7 @@ final class GoogleView implements AutoCloseable {
                         // Ack traffic is not proof of a healthy decoded picture. Switch to periodic snapshots
                         // if interaction did not paint, or if an active video stream stopped sending frames.
                         if(started&&(awaitingPaint!=0&&now-awaitingPaint>900*MS||
-                                video&&now-Math.max(lastPaint,pushStarted)>950*MS)){
+                                video&&now<activeUntil&&now-Math.max(lastPaint,pushStarted)>950*MS)){
                             pushMode=false;nextStream=now+2500*MS;
                             try{page.call("Page.stopScreencast",obj(),700);}catch(IOException|ExecutionException|TimeoutException ignored){}
                             pushed.set(null);acknowledgments.clear();repaint.set(true);nextCaptureFloor=0;
@@ -433,7 +546,7 @@ final class GoogleView implements AutoCloseable {
                                 BufferedImage img=decode(bytes);
                                 if(img==null)throw new IOException("Invalid browser frame");
                                 publish(img,visualScale,shot.revision());lastCapture=bytes;
-                                if(!video){activity(1000);nextShot=Math.min(nextShot,System.nanoTime()+shotDelay*MS);}
+                                activity(1000);nextShot=Math.min(nextShot,System.nanoTime()+shotDelay*MS);
                             }
                             missed=0;
                         }catch(IOException|TimeoutException|ExecutionException|IllegalArgumentException transientFailure){
@@ -453,7 +566,7 @@ final class GoogleView implements AutoCloseable {
                         long revision=generation.get();
                         var request=page.begin("Page.captureScreenshot",capture,1600);
                         pendingShot=new Shot(revision,now,request);
-                        int cadence=video?33:now<activeUntil?shotDelay:400;
+                        int cadence=now<activeUntil?(video?33:shotDelay):400;
                         nextCaptureFloor=now+(video?33:45)*MS;
                         nextShot=now+cadence*MS;
                     }
@@ -872,6 +985,12 @@ final class GoogleView implements AutoCloseable {
     boolean confirmClear,confirmRemember,showChallengeFrame;
     volatile URI resumeAfterVerification;
     volatile long visitRevision;
+    private long verificationAccount;
+    private boolean resumeOnUnlock;
+    void lockDuringVerification(){
+        if(!busy&&resumeAfterVerification==null){close();return;}
+        resumeOnUnlock=true;retire();last=null;confirmClear=confirmRemember=showChallengeFrame=false;
+    }
     boolean challenge(){return view!=null&&view.status().contains("human verification");}
     boolean showingChallenge(){return challenge()&&!showChallengeFrame;}
     static boolean dedicatedGoogleUrl(URI url){return url!=null&&"https".equals(url.getScheme())&&
@@ -886,6 +1005,7 @@ final class GoogleView implements AutoCloseable {
         return false;
     }
     private Browser retire(){
+        surface.clear();
         if(view instanceof Browser browser)closing=browser;
         if(view!=null){view.close();view=null;}
         return closing;
@@ -900,14 +1020,14 @@ final class GoogleView implements AutoCloseable {
         resumeAfterVerification=null;p.input="";navigate(p,searchUrl(q));
     }
     private void navigate(Phone p,URI url){
-        last=url;showChallengeFrame=false;sessionMessage="";
+        resumeOnUnlock=false;last=url;showChallengeFrame=false;sessionMessage="";
         if(view!=null&&view.failed())retire();
         if(view==null)view=remember(p)?rememberedFactory.apply(p.album.dir):factory.get();
         view.search(last);
     }
     void toggle(Phone p){
         if(!readyForSession())return;
-        confirmClear=confirmRemember=false;resumeAfterVerification=null;p.input="";retire();
+        confirmClear=confirmRemember=false;resumeAfterVerification=null;resumeOnUnlock=false;last=null;p.input="";retire();
         boolean enable=!remember(p);p.album.set(REMEMBER,enable);
         sessionMessage=enable?"Saved Google cookies stay on this PC.":"Future searches use fresh sessions; Clear erases old data.";
     }
@@ -917,7 +1037,7 @@ final class GoogleView implements AutoCloseable {
     }
     void clearConfirmed(Phone p){
         if(!confirmClear||!readyForSession())return;
-        confirmClear=false;resumeAfterVerification=null;Browser old=retire();busy=true;sessionMessage="Clearing dedicated Google data...";
+        confirmClear=false;resumeAfterVerification=null;resumeOnUnlock=false;last=null;Browser old=retire();busy=true;sessionMessage="Clearing dedicated Google data...";
         Path album=p.album.dir;
         Thread.ofVirtual().name("Pocket Google clear").start(()->{
             try{awaitClosed(old);clearSession(album);sessionMessage="Remembered Google data cleared.";}
@@ -946,13 +1066,13 @@ final class GoogleView implements AutoCloseable {
     }
     private URI searchLink(Phone p){
         String q=p.get("google.query").strip();
-        return dedicatedGoogleUrl(last)?last:q.isEmpty()?URI.create("https://www.google.com/"):searchUrl(q);
+        return q.isEmpty()?URI.create("https://www.google.com/"):searchUrl(q);
     }
     private void openDedicated(Phone p){
         URI url=searchLink(p);
         resumeAfterVerification=null;
         Browser old=retire();Path album=p.album.dir;busy=true;
-        long visit=visitRevision;
+        long visit=visitRevision;verificationAccount=p.net.accountEpoch;resumeOnUnlock=false;
         sessionMessage="Opening fullscreen private browser...";
         Thread.ofVirtual().name("Pocket Google verification").start(()->{
             try{
@@ -966,9 +1086,15 @@ final class GoogleView implements AutoCloseable {
         });
     }
     void draw(Phone p){
+        if(verificationAccount!=p.net.accountEpoch&&(resumeOnUnlock||resumeAfterVerification!=null)){
+            resumeOnUnlock=false;resumeAfterVerification=null;last=null;sessionMessage="";
+        }
         if(!busy&&resumeAfterVerification!=null){
             URI next=resumeAfterVerification;resumeAfterVerification=null;
-            if(remember(p))navigate(p,next);
+            if(remember(p)&&verificationAccount==p.net.accountEpoch){
+                if(resumeOnUnlock){last=next;sessionMessage="Browser closed. Resume when ready.";}
+                else navigate(p,next);
+            }else resumeOnUnlock=false;
         }
         p.title("Google");
         if(webFocused()){
@@ -979,7 +1105,8 @@ final class GoogleView implements AutoCloseable {
         }
         p.field("google.query","Search Google",12,85,260);
         p.button("Go",278,86,70,40,Display.BLUE,()->search(p));
-        BufferedImage img=view==null?null:view.frame();
+        BufferedImage img=surface.draw(webFocused()?view:null);
+        if(showingChallenge()&&view!=null)img=view.frame();
         if(confirmClear){
             p.rect(0,138,360,450,0,p.tile);
             p.mid("Clear remembered session?",180,250,-20,p.ink);
@@ -1020,10 +1147,11 @@ final class GoogleView implements AutoCloseable {
             }
             p.mid(remember(p)?"Dedicated Google session on this PC":"Private fresh browser session",180,406,14,p.sub);
             p.mid(remember(p)?"Cookies may persist; Clear erases session data.":"Remember is optional. Clear deletes saved data.",180,430,12,p.sub);
-            if(!busy&&view!=null&&view.failed()&&last!=null)
+            if(!busy&&resumeOnUnlock&&last!=null&&verificationAccount==p.net.accountEpoch&&remember(p))
+                p.button("Resume search",62,466,236,40,Display.BLUE,()->navigate(p,searchLink(p)));
+            else if(!busy&&view!=null&&view.failed()&&last!=null)
                 p.button("Retry search",62,466,236,40,Display.BLUE,()->navigate(p,last));
-            if(!busy&&view==null)p.button(BrowserLinks.label(),62,466,236,40,0x677789,()->openCurrent(p));
-            if(!busy)p.button("Copy search link",62,518,236,39,0x526782,()->p.links.copy(p,searchLink(p)));
+            if(!busy&&!p.get("google.query").isBlank())p.button("Copy search link",62,518,236,39,0x526782,()->p.links.copy(p,searchLink(p)));
         }
         p.button(remember(p)?"Remember: On":"Remember: Off",4,592,112,29,remember(p)?0x287e5b:0x677789,()->toggle(p));
         if(remember(p)||challenge()){
@@ -1054,10 +1182,10 @@ final class GoogleView implements AutoCloseable {
     }
     boolean click(Phone p,int x,int y){
         if(confirmClear||confirmRemember||busy||showingChallenge())return true;
-        if(view!=null&&view.frame()!=null&&y>=138&&y<588&&x>=0&&x<360){p.input="google.web";p.select=false;view.click(x,y-138);return true;}
+        if(y>=138&&y<588&&x>=0&&x<360){surface.begin(p,view,"google.web",x,y-138);return true;}
         return false;
     }
     void scroll(double n){if(webFocused())view.scroll(n);}
-    public void close(){visitRevision++;resumeAfterVerification=null;retire();last=null;confirmClear=confirmRemember=showChallengeFrame=false;}
+    public void close(){visitRevision++;resumeOnUnlock=false;resumeAfterVerification=null;retire();last=null;confirmClear=confirmRemember=showChallengeFrame=false;}
 
 }

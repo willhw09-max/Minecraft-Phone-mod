@@ -1,34 +1,45 @@
 # Check your Pocket download
 
-Get the JAR from [Pocket 1.11.0 on GitHub](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.0). You can check it before putting it in Minecraft. You don’t need to run the mod or connect to Discord.
+Start with the [Pocket 1.11.3 release](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.3). You can do these checks before opening the file or putting it in Minecraft.
 
-## Check a file on Windows
+## Check the file on Windows
 
-1. Open the folder containing the JAR. Right-click an empty space and choose **Open in Terminal**. Use PowerShell.
-2. Run the command below. Replace the example name with the file you downloaded.
+Open the folder containing your download, right-click an empty space and choose **Open in Terminal**. In PowerShell, replace the example filename with yours.
 
 ```powershell
-(Get-FileHash -LiteralPath '.\Pocket-1.11.0-mc26.3-slim.jar' -Algorithm SHA256).Hash
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Pocket-1.11.3-mc26.3-slim.jar' | Select-Object -ExpandProperty Hash
 ```
 
-3. Compare all 64 characters with the matching filename in [SHA256SUMS.txt](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.0/SHA256SUMS.txt). Uppercase and lowercase are equivalent. If the numbers don’t match, leave the file out of your mods folder.
+Find that exact filename in [SHA256SUMS.txt](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/SHA256SUMS.txt). All 64 characters should match. Capitalization doesn’t matter. Slim and Full have different hashes, even for the same Minecraft version.
+
+On macOS use `shasum -a 256 Pocket-1.11.3-mc26.3-slim.jar`. On Linux use `sha256sum Pocket-1.11.3-mc26.3-slim.jar`.
+
+**If the hash differs**, leave the file out of your mods folder. Check the version and edition, then download the file again from the release page.
 
 ## Verify the signed build
 
-The [GitHub Actions rebuild](https://github.com/willhw09-max/Minecraft-Phone-mod/actions/runs/52941088780) compiled the public source for all three Minecraft versions and reproduced the six 1.11.0 downloads byte for byte. [View GitHub’s signed record](https://github.com/willhw09-max/Minecraft-Phone-mod/attestations/89322139).
+Open the **Signed build record** at the bottom of the [release notes](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.3). The record covers the six client JARs, the standalone relay ZIP, the Pocket source ZIP and the checksum file. GitHub’s automatically generated source archives and the hosted Pocket Cloud service are separate.
 
-For a check on your own computer, use a recent [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login` if prompted. This example checks the 26.3 Slim JAR. Substitute any other 1.11.0 Pocket client JAR to verify it.
+To check your own copy, use a recent [GitHub CLI](https://cli.github.com/). Sign in with `gh auth login` if prompted. These PowerShell commands look up the release commit and check your file against the [Pocket release workflow](.github/workflows/pocket-release.yml).
 
-```text
-gh attestation verify Pocket-1.11.0-mc26.3-slim.jar --repo willhw09-max/Minecraft-Phone-mod --signer-workflow willhw09-max/Minecraft-Phone-mod/.github/workflows/pocket-release.yml --source-digest 0f9996957058fd2f125285265027aa60fc1d034a --deny-self-hosted-runners
+```powershell
+$repo = 'willhw09-max/Minecraft-Phone-mod'
+$commit = gh api "repos/$repo/commits/v1.11.3" --jq .sha
+if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Could not find the release commit' }
+gh attestation verify Pocket-1.11.3-mc26.3-slim.jar --repo $repo --signer-workflow "$repo/.github/workflows/pocket-release.yml" --source-digest $commit --deny-self-hosted-runners
 ```
 
-The command checks the signature, your file’s SHA-256, the repository, the workflow and the exact build commit. The signed build covers the three Slim and three Full client JARs. It doesn’t cover the private relay ZIP or the hosted Cloud service.
+To check the release itself and confirm the file belongs to it, run these two commands in the same folder.
 
-## What the check tells you
+```powershell
+gh release verify v1.11.3 --repo $repo
+gh release verify-asset v1.11.3 Pocket-1.11.3-mc26.3-slim.jar --repo $repo
+```
 
-The original release came first. GitHub Actions rebuilt it later, after the [workflow](.github/workflows/pocket-release.yml) and [packaging script](tools/package_release.py) were added. The Java source is unchanged from the [1.11.0 tag](https://github.com/willhw09-max/Minecraft-Phone-mod/tree/v1.11.0). [See the changes since the original release](https://github.com/willhw09-max/Minecraft-Phone-mod/compare/v1.11.0...0f9996957058fd2f125285265027aa60fc1d034a).
+A matching signature identifies the build that produced the file. If your antivirus flags something, leave it blocked and [report the filename and detection name](SECURITY.md). Keep passwords and profile files private.
 
-A matching signature shows where the file came from. It can’t guarantee that the software is safe. If your antivirus flags a file, leave it blocked and [report the filename and detection name](SECURITY.md). Keep passwords and profile files private.
+## Checking an older copy
+
+The [1.11.0 signed record](https://github.com/willhw09-max/Minecraft-Phone-mod/attestations/89322139) covers its six JARs. The [original instructions](https://github.com/willhw09-max/Minecraft-Phone-mod/blob/0f20f2c0b4ce6621532e8a2f7fd37138153a0eed/VERIFY.md) use the later rebuild commit, which differs from that release’s tag.
 
 [Build Pocket yourself](BUILDING.md) · [Privacy](PRIVACY.md) · [Back to Pocket](README.md)

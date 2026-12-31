@@ -19,8 +19,62 @@ public final class CameraTest {
     static void tap(Phone p,int x,int y){
         draw(p);p.click(x,y,0);
     }
+    private static void lifecycle(Path scratch)throws Exception{
+        try(Phone p=new Phone(Files.createTempDirectory(scratch,"camera-epoch-"),"Preview")){
+            p.home();p.open("Camera");
+            var previous=Display.resized(Display.art("Frog Pond"),360,480);
+            var fresh=Display.resized(Display.art("Night Watch"),360,480);
+            p.frame=previous;p.directPreview=true;p.snap();
+            long rear=CameraUI.captureRevision(p);
+            check(p.requestPhoto,"direct preview waits for GPU shutter frame");
+            lifecycleTap(p,310,579);
+            check(p.selfie&&p.frame==null&&!p.requestPhoto&&CameraUI.captureRevision(p)>rear,
+                "first flip invalidates pending photo");
+            lifecycleTap(p,310,579);
+            check(!p.selfie&&CameraUI.captureRevision(p)>rear&&p.frame==null,
+                "rear-front-rear cannot reuse original capture revision");
+            p.frame=previous;p.requestPhoto=true;
+            long z=CameraUI.captureRevision(p);
+            lifecycleTap(p,198,500);lifecycleTap(p,160,500);
+            check(p.zoom==1&&CameraUI.captureRevision(p)>z&&!p.requestPhoto&&p.frame==null,
+                "zoom 1-2-1 retires old reads and queued shutter");
+            p.frame=previous;p.requestPhoto=true;
+            long f=CameraUI.captureRevision(p);
+            for(int i=0;i<3;i++)lifecycleTap(p,258,578);
+            check(p.filter==0&&CameraUI.captureRevision(p)>f&&!p.requestPhoto&&p.frame==null,
+                "filter ABA cannot revive capture after three changes");
+            p.frame=fresh;
+            var raw=CameraUI.videoFrame(p);
+            check(raw==fresh&&CameraUI.shot(p)==raw,"clean video and still share current image, not UI");
+            p.requestPhoto=true;
+            long aspect=CameraUI.captureRevision(p);
+            lifecycleTap(p,283,24);
+            check(CameraUI.captureRevision(p)>aspect&&!p.requestPhoto,
+                "changing aspect revokes queued full-frame shutter");
+            var fitted=CameraUI.videoFrame(p);
+            check(fitted.getWidth()==fitted.getHeight()&&CameraUI.shot(p)==fitted,
+                "video and still agree on current square crop");
+            long steady=CameraUI.captureRevision(p);
+            lifecycleTap(p,328,24); // Grid is display-only.
+            check(CameraUI.captureRevision(p)==steady&&CameraUI.shot(p)==fitted,
+                "grid toggle does not alter captured pixels or source revision");
+            long beforeLeave=CameraUI.captureRevision(p);
+            p.requestPhoto=true;p.directPreview=true;p.shutter=p.now+3000;
+            p.open("Library");
+            check(!p.requestPhoto&&!p.directPreview&&p.shutter==0&&p.frame==null&&
+                CameraUI.captureRevision(p)>beforeLeave,"leaving Camera revokes all outstanding capture state");
+            p.open("Camera");
+            check(CameraUI.captureRevision(p)>beforeLeave&&CameraUI.videoFrame(p)==null,
+                "reopening Camera cannot display prior preview");
+        }
+    }
+    private static void lifecycleTap(Phone p,int x,int y){
+        p.wake=p.noteUntil=p.noticeStart=0;tap(p,x,y);
+    }
+
     public static void main(String[] args)throws Exception{
         Path scratch=Path.of("build");Files.createDirectories(scratch);
+        lifecycle(scratch);
         try(Phone p=new Phone(Files.createTempDirectory(scratch,"camera-test-"),"Player")){
             p.open("Camera");
             var frame=Display.resized(Display.art("Frog Pond"),720,960);

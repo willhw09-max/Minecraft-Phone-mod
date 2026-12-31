@@ -6,7 +6,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** One explicitly accepted local clip at a time. The relay only forwards chunks to contacts. */
+/** One explicitly accepted clip at a time. Cloud consent expires with the verified peer session. */
 final class AirPipe {
     static final int MAX=24*1024*1024;
     private volatile Job current;
@@ -16,19 +16,22 @@ final class AirPipe {
         final String peer,id;
         final long epoch,size;
         final Comms net;
+        final Object binding;
         final Path source;
         final ArrayBlockingQueue<Wire.P> queue=new ArrayBlockingQueue<>(16);
         volatile long count;
         volatile Thread thread;
-        Job(Phone p,String who,String nonce,long length,Path file){
+        Job(Phone p,String who,String nonce,long length,Path file,Object binding){
             net=p.net;peer=who;id=nonce;epoch=net.connectionEpoch;size=length;source=file;
+            this.binding=binding;
         }
         boolean connected(){
             return epoch==net.connectionEpoch&&net.dropSupported&&net.online&&net.contacts.contains(peer)
-                &&net.present.contains(peer)&&!net.blocked.contains(peer);
+                &&net.present.contains(peer)&&!net.blocked.contains(peer)&&net.mediaReady(peer)
+                &&(!net.cloudMode||binding!=null&&net.mediaBinding(peer)==binding);
         }
         boolean eligible(Phone p){
-            return connected()&&p.photoShare.nearby.get().contains(peer);
+            return connected()&&(net.cloudMode||p.photoShare.nearby.get().contains(peer));
         }
     }
     boolean active(){return current!=null;}
@@ -54,15 +57,18 @@ final class AirPipe {
         Job j=current;
         if(j!=null&&j.connected()&&packet.peer().equals(j.peer)&&packet.id().equals(j.id)&&packet.bytes().length<=65536)j.queue.offer(packet);
     }
-    boolean send(Phone p,String who,String id,Path clip,long expectedSize){
+    boolean send(Phone p,String who,String id,Path clip,long expectedSize,Object binding){
         if(clip==null||!p.recorder.clips().contains(clip))return false;
         try{
             Path source=Album.checkedMedia(p.album.dir,"videos",clip,".avi");
-            return Files.size(source)==expectedSize&&begin(p,new Job(p,who,id,expectedSize,source));
+            return Files.size(source)==expectedSize&&begin(p,new Job(p,who,id,expectedSize,source,binding));
         }catch(IOException|RuntimeException ex){return false;}
     }
     boolean accept(Phone p,String who,String id,long length){
-        return begin(p,new Job(p,who,id,length,null));
+        return !p.net.cloudMode&&accept(p,who,id,length,null);
+    }
+    boolean accept(Phone p,String who,String id,long length,Object binding){
+        return begin(p,new Job(p,who,id,length,null,binding));
     }
     private synchronized boolean begin(Phone p,Job j){
         if(active()||j.id==null||!j.id.matches("[a-zA-Z0-9_-]{8,48}")||j.size<16||j.size>MAX||!j.eligible(p))return false;
@@ -71,7 +77,7 @@ final class AirPipe {
             String end="Transfer interrupted";
             try{
                 if(j.source==null){receive(p,j);end="Video saved to Library";}
-                else{transmit(p,j);end="Video received by "+j.peer;}
+                else{transmit(p,j);end="Video received by "+p.displayPeer(j.peer);}
             }catch(IOException|RuntimeException|InterruptedException failure){
                 stop(j,true,end);return;
             }

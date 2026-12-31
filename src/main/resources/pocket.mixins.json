@@ -5,10 +5,12 @@
   "client": [
     "GuiMixin",
     "CameraMixin",
+    "CallCameraTypeMixin",
     "HudMixin",
     "AvatarMixin",
     "SelfieCameraMixin",
-    "SelfieArmMixin"
+    "SelfieArmMixin",
+    "FirstPersonHandMixin"
   ],
   "injectors": {
     "defaultRequire": 1

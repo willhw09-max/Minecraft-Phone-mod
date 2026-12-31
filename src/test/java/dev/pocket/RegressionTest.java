@@ -22,7 +22,7 @@ public class RegressionTest {
                 String ta=Relay.provision(d,"Alex"),tb=Relay.provision(d,nick);
                 try(Relay srv=new Relay(d,InetAddress.getByName("127.0.0.1"),0,null);Comms b=new Comms(nick)){
                     Thread.startVirtualThread(srv::run);
-                    a.home();a.open("Network");a.inputs.put("port",""+srv.port());a.inputs.put("token",ta);a.connect();
+                    a.home();a.net.connect("127.0.0.1",srv.port(),ta);a.drafts.sync(a);
                     b.connect("127.0.0.1",srv.port(),tb);waitFor(()->b.online&&a.net.online);
                     a.net.request(nick);waitFor(()->b.requests.contains("Alex"));
                     b.accept("Alex");waitFor(()->a.net.contacts.contains(nick)&&b.contacts.contains("Alex"));

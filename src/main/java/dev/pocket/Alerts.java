@@ -15,7 +15,38 @@ final class Alerts {
     private static final String[] FILTERS={"All","Messages","Activity"};
     final AlertFeed feed=new AlertFeed();
     private int filter,collapseAt;
+    private AlertFeed.Key selected;
     private long animateUntil;
+
+    /** Immutable identity and consent target for a single painted incoming-call banner. */
+    record Incoming(String room,String caller,boolean video,long account,boolean hidden){}
+    static Incoming incoming(Phone p){
+        var c=p.net;
+        if(!c.incoming)return null;
+        synchronized(c){
+            if(!c.incoming)return null;
+            return new Incoming(c.callId,c.caller,c.video,c.accountEpoch,
+                    p.shell.guarded(p)||p.album.yes("alerts.anonymous")||c.caller.isEmpty());
+        }
+    }
+    static String incomingTitle(Phone p,Incoming call){
+        return call.hidden()?"Incoming call":p.displayPeer(call.caller());
+    }
+    static void incomingAvatar(Phone p,Incoming call,int x,int y,int radius){
+        if(call.hidden())p.icon(call.video()?"FaceTime":"Phone",x,y,radius*2);
+        else p.person(call.caller(),x,y,radius);
+    }
+    /** A painted control can act only on that same incoming room and account. */
+    static boolean answer(Phone p,Incoming call,boolean accept){
+        synchronized(p.net){
+            var c=p.net;
+            if(!c.incoming||!call.room().equals(c.callId)||!call.caller().equals(c.caller)||
+                    call.video()!=c.video||call.account()!=c.accountEpoch)return false;
+            c.answer(accept);
+        }
+        if(accept)p.open("Call");
+        return true;
+    }
 
     static boolean social(Phone p){
         // Relay status banners (e.g. Photo sent) also carry a sender but no deep link.
@@ -47,7 +78,7 @@ final class Alerts {
         };
     }
     void leave(Phone p,String next){
-        animateUntil=0;filter=0;
+        animateUntil=0;filter=0;selected=null;
         if((next.equals(CENTER)||p.page.equals(CENTER)||p.page.equals("Lock"))&&social(p))p.noteUntil=0;
     }
     boolean moving(Phone p,long ms){return p.page.equals(CENTER)&&ms<animateUntil;}
@@ -155,6 +186,7 @@ final class Alerts {
         int start=Math.max(y,top),end=Math.min(y+70,bottom);
         if(end<=start)return;
         var key=row.key();
+        if(clear&&key.equals(selected))p.rect(10,y-2,340,74,22,0x84c8ff);
         p.tint(12,y,336,70,20,PANEL,232);
         if(p.album.yes("alerts.anonymous"))p.icon(key.kind().icon,46,y+35,38);
         else{
@@ -176,9 +208,73 @@ final class Alerts {
     }
     private void dismiss(Phone p,List<AlertFeed.Tile> rows){
         feed.dismiss(p,rows);
+        if(rows.stream().anyMatch(row->row.key().equals(selected)))selected=null;
         // Hiding the handset leaves the active page intact. Retire its matching HUD
         // banner as well, without mutating unread state or dismissing the Snap itself.
         if(social(p)&&rows.stream().anyMatch(row->row.key().peer().equals(p.sender)))p.noteUntil=0;
+    }
+    private List<AlertFeed.Tile> filtered(Phone p){
+        return feed.rows(p).stream().filter(t->filter==0||(filter==1)==(t.key().kind()==AlertFeed.Kind.TEXT)).toList();
+    }
+    /** Navigation follows the notification's identity, even if a new one arrives above it. */
+    boolean shortcut(Phone p,String id){
+        int step=switch(id){
+            case "notification_next" -> 1;
+            case "notification_previous" -> -1;
+            default -> 0;
+        };
+        boolean clear=id.equals("notification_dismiss");
+        if(step==0&&!clear&&!id.equals("notification_open"))return false;
+        synchronized(p.net){
+            if(p.net.incoming||p.alarm||p.shell.guarded(p))return false;
+            if(step!=0&&!p.page.equals(CENTER)){
+                p.open(CENTER);
+                if(!p.page.equals(CENTER))return false;
+            }
+            var rows=filtered(p);
+            int at=-1;
+            for(int i=0;i<rows.size();i++)if(rows.get(i).key().equals(selected)){at=i;break;}
+            if(step!=0){
+                if(rows.isEmpty()){selected=null;return true;}
+                at=at<0?(step<0?rows.size()-1:0):Math.floorMod(at+step,rows.size());
+                selected=rows.get(at).key();
+                int top=at*77;
+                p.scroll=Math.clamp(p.scroll,Math.max(0,top+70-346),top);
+                animateUntil=0;
+                return true;
+            }
+            boolean visibleCenter=p.page.equals(CENTER)&&(p.focused||p.lowering);
+            if(clear&&!visibleCenter&&p.now>=p.noteUntil)return false;
+            if(!visibleCenter&&p.now<p.noteUntil){
+                at=-1; // A tucked selection is unrelated to the visible banner.
+                if(social(p)&&!current(p)){p.noteUntil=0;return false;}
+                AlertFeed.Kind kind=switch(p.target){
+                    case "Thread" -> AlertFeed.Kind.TEXT;
+                    case "Contacts" -> AlertFeed.Kind.REQUEST;
+                    case "Invitation" -> AlertFeed.Kind.PLAY;
+                    case "Snap","App Store" -> AlertFeed.Kind.SNAP;
+                    default -> null;
+                };
+                for(int i=0;i<rows.size();i++){
+                    var key=rows.get(i).key();
+                    if(key.kind()==kind&&key.peer().equals(p.sender)){at=i;break;}
+                }
+                if(at<0){
+                    if(clear){p.noteUntil=0;return true;}
+                    // A shortcut never confirms a retry, redial or other account action.
+                    if(!p.target.equals("Wi-Fi"))return false;
+                    p.noteUntil=0;p.open("Wi-Fi");return true;
+                }
+            }
+            if(rows.isEmpty()||selected!=null&&at<0)return false;
+            if(at<0)at=visibleCenter?(p.scroll+76)/77:0;
+            if(at>=rows.size())return false;
+            if(visibleCenter&&(at*77<p.scroll||at*77+70>p.scroll+346))return false;
+            var tile=rows.get(at);
+            if(clear)dismiss(p,List.of(tile));
+            else feed.open(p,tile.key());
+            return true;
+        }
     }
     void center(Phone p){
         p.tint(0,0,360,640,0,0x02030b,52);
@@ -191,9 +287,9 @@ final class Alerts {
             int x=15+i*110,index=i;
             if(filter==i)p.tint(x+3,128,104,30,15,WHITE,62);
             p.mid(FILTERS[i],x+55,143,-14,WHITE);
-            p.hit(x,125,110,36,()->{p.scroll=0;filter=index;animateUntil=0;});
+            p.hit(x,125,110,36,()->{p.scroll=0;filter=index;animateUntil=0;selected=null;});
         }
-        var rows=feed.rows(p).stream().filter(t->filter==0||(filter==1)==(t.key().kind()==AlertFeed.Kind.TEXT)).toList();
+        var rows=filtered(p);
         p.text(p.quiet()?"Do Not Disturb":rows.size()+(rows.size()==1?" alert":" alerts"),21,184,-14,WHITE);
         if(!rows.isEmpty()){
             p.right(filter==0?"Clear all":"Clear list",338,184,-14,WHITE);
@@ -204,7 +300,7 @@ final class Alerts {
         if(rows.isEmpty()){
             p.tint(24,289,312,120,24,PANEL,205);
             p.mid(p.net.online?"All caught up":"Offline",180,332,-23,WHITE);
-            p.mid(p.net.online?"No notifications in this list.":"Connect to your relay to see alerts.",180,370,15,DIM);
+            p.mid(p.net.online?"No notifications in this list.":"Connect to Pocket Cloud for alerts.",180,370,15,DIM);
         }
         var old=p.g.getClip();p.g.clipRect(0,top,360,bottom-top);
         int y=top-p.scroll;

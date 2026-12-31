@@ -8,7 +8,7 @@ port=root/'port120'
 jre=str(d/'runtime17/bin/java.exe') if (d/'runtime17/bin/java.exe').exists() else tool('java')
 build=root/'build'
 build.mkdir(exist_ok=True)
-output=build/'Pocket-1.11.0-mc1.20.1.jar'
+output=build/'Pocket-1.11.3-mc1.20.1.jar'
 def cp(*entries):return os.pathsep.join(map(str,entries))
 def javac(dest,libs,sources):
     sources=list(map(Path,sources))
@@ -35,6 +35,8 @@ def assemble(tmp):
         p.write_text(data,'utf8')
     guide=src/'dev/pocket/AssistantRecipes.java'
     guide.write_text(guide.read_text('utf8').replace('26.3','1.20.1'),'utf8')
+    held=src/'dev/pocket/HeldArm.java'
+    held.write_text(held.read_text('utf8').replace('mc.getDeltaTracker().getGameTimeDeltaPartialTick(false)','mc.getFrameTime()'),'utf8')
     adapt(src)
     classes=tmp/'classes'
     libs=[d/'client.jar',d/'loader.jar',d/'mixin.jar',*sorted(d.glob('named-fabric-*.jar'))]
@@ -47,7 +49,7 @@ def assemble(tmp):
         path=classes/name
         data=json.loads(path.read_text('utf8'))
         if name=='fabric.mod.json':
-            data.update(version='1.11.0',depends={'minecraft':'1.20.1','fabricloader':'>=0.20.1','fabric-api':'>=0.92.2','java':'>=17'})
+            data.update(version='1.11.3',depends={'minecraft':'1.20.1','fabricloader':'>=0.20.1','fabric-api':'>=0.92.2','java':'>=17'})
         else:data['compatibilityLevel']='JAVA_17'
         path.write_text(json.dumps(data,indent=2)+'\n','utf8')
     with zipfile.ZipFile(tmp/'named.jar','w',zipfile.ZIP_DEFLATED) as z:
@@ -90,16 +92,19 @@ def probe(tmp,jar):
             if line.startswith('c\t'):
                 _,_,runtime,named=line.rstrip('\n').split('\t')
                 names[named]=runtime.replace('/','.')
-    handlers={'renderer/entity/layers/ItemInHandLayer':'showHandset','model/HumanoidModel':'selfieArm','Camera':'selfieDistance',
-              'gui/Gui':'Gui,focused','renderer/GameRenderer':'Camera,fov'}
+    handlers={'renderer/entity/layers/ItemInHandLayer':'showHandset','model/HumanoidModel':'selfieArm','Camera':'selfieDistance,selfieHandYaw,actualSelfieDistance',
+              'Options':'borrowCamera','renderer/ItemInHandRenderer':'heldBareArm',
+              'gui/Gui':'Gui,focused','renderer/GameRenderer':'Camera,fov,begin,arm,restore,clearAbandoned,skipBorrowedScreenshot'}
     args=[names['net/minecraft/client/'+k]+'='+v for k,v in handlers.items()]
     args.append(names['com/mojang/blaze3d/platform/NativeImage']+'=pixels')
     out=tmp/'probe'
     javac(out,cp(d/'loader.jar'),[port/'PortProbe.java'])
-    libs=cp(out,d/'mixin.jar',d/'asm/*',d/'loader.jar',d/'intermediary.jar',d/'lib/*',d/'vanilla.jar')
+    natives=[d/'native/*'] if os.environ.get('POCKET_PROBE_CONTROLS')=='1' else []
+    libs=cp(out,d/'mixin.jar',d/'asm/*',d/'loader.jar',d/'intermediary.jar',d/'lib/*',d/'vanilla.jar',*natives)
     game=tmp/'game'
     for name in ('tmp','home','assets'):(game/name).mkdir(parents=True)
     result=subprocess.run([jre,'-Xmx1400m','-Djava.awt.headless=true','-Dfabric.noGui=true',
+        '-Dpocket.probe.controls='+('true' if natives else 'false'),
         '-Duser.home='+str(game/'home'),'-Djava.io.tmpdir='+str(game/'tmp'),'-Dfabric.addMods='+cp(d/'api.jar',jar),
         '-cp',libs,'PortProbe',*args],cwd=game,timeout=90,env={**os.environ,'ALSOFT_DRIVERS':'null'},
         stdout=subprocess.PIPE,stderr=subprocess.STDOUT)

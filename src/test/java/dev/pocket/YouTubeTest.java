@@ -28,7 +28,7 @@ public class YouTubeTest {
     static void draw(Phone p){
         p.transition=p.wake=p.noticeStart=p.noteUntil=0;p.render();
     }
-    static void tap(Phone p,int x,int y){draw(p);p.click(x,y,0);}
+    static void tap(Phone p,int x,int y){draw(p);p.click(x,y,0);p.release(x,y);}
     public static void main(String[] args)throws Exception {
         check(YouTubeUI.searchUrl("   ").equals(YouTubeUI.HOME),"empty query official homepage");
         check(YouTubeUI.searchUrl("Minecraft & redstone #雪").toString().equals("https://m.youtube.com/results?search_query=Minecraft+%26+redstone+%23%E9%9B%AA"),"encoded search");

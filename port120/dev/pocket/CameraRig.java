@@ -24,11 +24,11 @@ final class CameraRig {
         owned=desired;
         return new Change(desired,false);
     }
-    boolean ready(CameraType current,CameraType desired){return desired==null||owned==desired&&current==desired;}
+    boolean ready(CameraType current,CameraType desired){return desired==null?owned==null:owned==desired&&current==desired;}
     static CameraType desired(Phone p){
-        // FaceTime's front portrait is independent. Rear captures the player's current view.
-        if(p.callGameVideo())return null;
-        if(p.page.equals("Camera")&&p.selfie)return CameraType.THIRD_PERSON_FRONT;
+        // The photo app owns its view. Live calls borrow only selected render passes.
+        // The normal lens follows the player's own F5 perspective.
+        if(p.captureFront()&&!CallLens.requested(p))return CameraType.THIRD_PERSON_FRONT;
         return null;
     }
 }

@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Draw the case only on a free offhand. Leave inventory rendering and actual items untouched. */
+/** Draw the case only on a free hand. Leave inventory rendering and actual items untouched. */
 @Mixin(ItemInHandLayer.class)
 abstract class AvatarMixin {
     @Unique private static final ResourceLocation[] pocket$skins=new ResourceLocation[6];
@@ -28,12 +28,19 @@ abstract class AvatarMixin {
         String name=player.getGameProfile().getName();
         SkinCache.observe(name,player.getSkinTextureLocation());
         int rgb=PocketClient.heldCase(name);
-        if(rgb==-1||!player.getOffhandItem().isEmpty()||PocketClient.selfieActiveFor(player.getId()))return;
+        if(rgb==-1||PocketClient.selfieActiveFor(player.getId()))return;
+        var mc=net.minecraft.client.Minecraft.getInstance();
+        boolean mainRight=player.getMainArm()==HumanoidArm.RIGHT;
+        var hand=dev.pocket.SelfieGeometry.avatarHand(mc,player==mc.player,mainRight);
+        if(hand==dev.pocket.SelfieGeometry.Hand.NONE)return;
+        HumanoidArm side=hand==dev.pocket.SelfieGeometry.Hand.LEFT?HumanoidArm.LEFT:HumanoidArm.RIGHT;
+        var slot=side==player.getMainArm()?net.minecraft.world.InteractionHand.MAIN_HAND:net.minecraft.world.InteractionHand.OFF_HAND;
+        if(!player.getItemInHand(slot).isEmpty()||player.isUsingItem()&&player.getUsedItemHand()==slot)return;
+        if(player.getMainHandItem().is(net.minecraft.world.item.Items.FILLED_MAP)&&player.getOffhandItem().isEmpty())return;
         ArmedModel model=(ArmedModel)((ItemInHandLayer<?,?>)(Object)this).getParentModel();
         int idx=switch(rgb&0xffffff){case 0x23c9de->1;case 0x363740->2;case 0xffc22e->3;case 0xad85ef->4;case 0x58c994->5;default->0;};
         if(pocket$skins[idx]==null)pocket$skins[idx]=new ResourceLocation("pocket","textures/item/handset_"+idx+".png");
         VertexConsumer out=buffers.getBuffer(RenderType.entityCutout(pocket$skins[idx]));
-        HumanoidArm side=player.getMainArm().getOpposite();
         pose.pushPose();
         try{
             model.translateToHand(side,pose);

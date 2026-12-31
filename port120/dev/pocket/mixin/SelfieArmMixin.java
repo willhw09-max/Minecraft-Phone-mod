@@ -24,9 +24,13 @@ abstract class SelfieArmMixin {
     @Inject(method="setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V", at=@At("TAIL"))
     private void pocket$selfieArm(LivingEntity humanoid,float swing,float amount,float time,float yaw,float pitch,CallbackInfo ci){
         if(!(humanoid instanceof Player s) || s.isSpectator() ||
-           !PocketClient.selfieActiveFor(s.getId()) ||
-           (s.isUsingItem()&&s.getUsedItemHand()==InteractionHand.OFF_HAND))return;
-        boolean left=s.getMainArm()==HumanoidArm.RIGHT;
+           !PocketClient.selfieActiveFor(s.getId()))return;
+        boolean mainRight=s.getMainArm()==HumanoidArm.RIGHT;
+        var resolved=SelfieGeometry.poseHand(mainRight);
+        if(resolved==SelfieGeometry.Hand.NONE)return;
+        boolean left=resolved==SelfieGeometry.Hand.LEFT;
+        var slot=left==mainRight?InteractionHand.OFF_HAND:InteractionHand.MAIN_HAND;
+        if(!s.getItemInHand(slot).isEmpty()||s.isUsingItem()&&s.getUsedItemHand()==slot)return;
         ModelPart arm=left?leftArm:rightArm;
         SelfieGeometry.Arm pose=SelfieGeometry.arm(pitch,yaw,left);
         float sign=left?1f:-1f;

@@ -9,11 +9,19 @@ final class AppSymbols{
     Graphics2D g=b.createGraphics();g.scale(2,2);
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
     int i=PhoneShell.NEW.indexOf(name);
-    int[] a={0x2c284d,0x725afa,0x5cd5ff,0xf7fafc,0x353846,0x55bbff,0x30313b,0x2a3343,0xffffff,0x2b2860,0xfdfdff,0x8858ff,0x76bfff};
-    int[] z={0x130d2a,0xd04092,0x075af5,0xe0edff,0x060b13,0x2459ef,0x090914,0x080e14,0xe9edfa,0x101632,0xffe9f1,0xeb529d,0x3259ce};
+    int[] a={0x2c284d,0x725afa,0x5cd5ff,0xf7fafc,0x353846,0x55bbff,0x30313b,0x2a3343,0xffffff,0x2b2860,0xfdfdff,0x8858ff,0x76bfff,0x415778};
+    int[] z={0x130d2a,0xd04092,0x075af5,0xe0edff,0x060b13,0x2459ef,0x090914,0x080e14,0xe9edfa,0x101632,0xffe9f1,0xeb529d,0x3259ce,0x14243e};
     g.setPaint(new GradientPaint(0,0,new Color(a[i]),28,93,new Color(z[i])));g.fillRoundRect(0,0,96,96,23,23);
     g.setColor(Color.WHITE);g.setStroke(new BasicStroke(4,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
     switch(name){
+        case "Keybinds" -> {
+            g.drawRoundRect(12,23,72,50,10,10);
+            for(int row=0;row<2;row++)for(int col=0;col<5;col++){
+                g.setColor(row==0&&col==2?new Color(0x67f0b0):Color.WHITE);
+                g.fillRoundRect(20+col*12,32+row*12,8,8,3,3);
+            }
+            g.fillRoundRect(20,56,8,8,3,3);g.fillRoundRect(32,56,32,8,3,3);g.fillRoundRect(68,56,8,8,3,3);
+        }
         case "Game Center" -> {
             int[] co={0xff4581,0x28d4ff,0xffc335,0x42df9c};
             for(int k=0;k<4;k++){g.setColor(new Color(co[k]));g.fillOval(13+k%2*30,14+k/2*29,39,39);}

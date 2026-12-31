@@ -42,6 +42,9 @@ public final class AirPipeTest {
             a.net.request("Taylor");waitFor("request",()->b.net.requests.contains("Alex"),a,b);
             b.net.accept("Alex");waitFor("contacts",()->a.net.contacts.contains("Taylor")&&b.net.contacts.contains("Alex")
                 &&a.net.present.contains("Taylor")&&b.net.present.contains("Alex"),a,b);
+            // Network readiness can change between two polls. Sync both UI sessions before simulating a tap.
+            a.tick(0,true);b.tick(0,true);
+            check(a.circle.current(a)&&b.circle.current(b),"AirDrop opened on the current connection");
             a.photoShare.nearby=()->List.of("Taylor");b.photoShare.nearby=()->List.of("Alex");
             a.open("AirDrop");b.open("AirDrop");Path file=clip(a);
             a.net.dropSupported=false;

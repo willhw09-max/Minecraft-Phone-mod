@@ -46,7 +46,7 @@ public class WebViewInteractionTest {
             }
             int[] pos=red(frame);pos[0]/=2;pos[1]/=2;
             p.transition=p.wake=p.noticeStart=p.noteUntil=0;p.render();
-            long click=System.nanoTime();p.click(pos[0],138+pos[1],0);
+            long click=System.nanoTime();p.click(pos[0],138+pos[1],0);p.release(pos[0],138+pos[1]);
             await(()->browser.currentUrl()!=null&&browser.currentUrl().getPath().endsWith("done.html"),"Phone.click should navigate visible "+(wide?"wide":"mobile")+" link at "+pos[0]+","+pos[1]);
             System.out.println((youtube?"YouTube":"Google")+" "+(wide?"wide":"mobile")+" viewport first paint="+initial+"ms click->navigate="+(System.nanoTime()-click)/1_000_000+"ms");
         }finally{
@@ -66,7 +66,7 @@ public class WebViewInteractionTest {
             browser.search(file.toUri());
             await(()->browser.frame()!=null,"form rendered: "+browser.status());
             // Let initial layout metrics settle before clicking the input at visible logical coordinates.
-            Thread.sleep(400);p.transition=p.wake=p.noteUntil=0;p.render();p.click(150,138+94,0);
+            Thread.sleep(400);p.transition=p.wake=p.noteUntil=0;p.render();p.click(150,138+94,0);p.release(150,138+94);
             p.type("wrong");p.key(65,true,"");p.type("iron pickaxz");p.key(259,false,"");p.type("e");p.key(257,false,"");
             await(()->browser.currentUrl()!=null&&browser.currentUrl().toString().contains("done.html?q=iron+pickaxe"),
                 "web typing/backspace/select-all/Enter through Phone should submit form: "+browser.currentUrl());

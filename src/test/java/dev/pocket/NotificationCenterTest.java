@@ -159,6 +159,8 @@ public final class NotificationCenterTest {
             check(p.unread()==3,"count opens center without reading");
             tap(p,180,142,"Notification Center");tap(p,99,231,"Thread");
             check(p.peer.equals("Robin"),"explicit thread correct");
+            check(p.unread()==3,"opening a route alone must not send a read receipt");
+            p.tick(0,true);draw(p);
             until(()->p.unread()==0&&b.messages("Alice").stream().allMatch(Comms.Msg::read),"explicit thread sends receipt");
             p.home();p.open("Lock Screen");tap(p,130,218,"Lock Screen");
             tap(p,55,460,"Lock Screen");tap(p,239,460,"Lock Screen");

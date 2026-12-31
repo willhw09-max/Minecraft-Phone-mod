@@ -1,5 +1,7 @@
 # Hosting a private relay
 
+> These steps describe older private connections. Pocket 1.11.3 uses [Pocket Cloud](CLOUD.md) in Wi-Fi & calling.
+
 Use a shared relay for group calls, Snap or messages that wait for an offline friend. The host can see network addresses, messages, photos and call media. Only join a host you trust. If you just want to call one friend, try [Pocket Cloud](CLOUD.md) or [direct pairing](PAIRING.md).
 
 ## Host from Minecraft
@@ -13,7 +15,7 @@ Keep the host’s Minecraft session open. Stopping the host disconnects guests. 
 
 ## Run a standalone relay
 
-The [private relay download](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.0/Pocket-1.11.0-relay.zip) includes `relay.jar`. Extract it into its own folder outside `mods`. Run it with Java 25 and always use the same working directory. Back up the `pocket-relay` directory while the process is stopped. It contains the accounts, numbers and saved history.
+The [standalone relay ZIP](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/Pocket-1.11.3-relay.zip) for older private clients includes `relay.jar`. Extract it into its own folder outside `mods`. Run it with Java 25 and always use the same working directory. Back up the `pocket-relay` directory while the process is stopped. It contains the accounts, numbers and saved history.
 
 For a local setup, replace the names with exact in-game usernames.
 

@@ -14,6 +14,7 @@ final class PhotoAlbums {
     final PhotoVault vault;
     final ConcurrentLinkedQueue<Runnable> done=new ConcurrentLinkedQueue<>();
     List<PhotoVault.Item> hidden=List.of();
+    private int pageIndex,pageCount=1;
     PhotoVault.Item selected;
     byte[] key;
     String current="";
@@ -55,7 +56,22 @@ final class PhotoAlbums {
         for(String n:names()){Set<String> set=members(n);if(set.remove(id))album.set(property(n),String.join(",",set));}
     }
     void clearPassword(Phone p){p.inputs.remove("hidden.pass");p.inputs.remove("hidden.confirm");if(p.input.startsWith("hidden."))p.input="";}
-    void lock(Phone p){epoch++;clearPassword(p);if(key!=null)Arrays.fill(key,(byte)0);key=null;hidden=List.of();selected=null;busy=false;}
+    void lock(Phone p){epoch++;clearPassword(p);if(key!=null)Arrays.fill(key,(byte)0);key=null;hidden=List.of();pageIndex=0;pageCount=1;selected=null;busy=false;}
+    private void showPage(PhotoVault.Page page){
+        hidden=page.items();pageIndex=page.index();pageCount=page.count();selected=null;
+    }
+    private void loadPage(Phone p,int index){
+        if(key==null||busy||deleting)return;
+        byte[] copy=key.clone();int ticket=epoch;busy=true;
+        album.io.execute(()->{
+            try{
+                PhotoVault.Page page=vault.page(copy,index);
+                done.add(()->{if(ticket==epoch){busy=false;showPage(page);p.scroll=0;p.ready=false;}});
+            }catch(Exception e){
+                done.add(()->{if(ticket==epoch){busy=false;p.info("Could not open this page");}});
+            }finally{Arrays.fill(copy,(byte)0);}
+        });
+    }
     void leaving(Phone p,String next){
         if(p.page.equals("Delete Photo")||p.page.equals("Delete Hidden Photo"))pendingDelete=null;
         if(passwordPage(p.page)&&!p.page.equals(next))clearPassword(p);
@@ -85,20 +101,20 @@ final class PhotoAlbums {
         if((setup||change)&&(!PhotoVault.validPassword(pass)||!Arrays.equals(pass,confirm))){Arrays.fill(pass,'\0');Arrays.fill(confirm,'\0');p.info("Use 6+ matching characters");return;}
         Arrays.fill(confirm,'\0');clearPassword(p);busy=true;int ticket=epoch;byte[] existing=change&&key!=null?key.clone():null;
         album.io.execute(()->{
-            byte[] unlocked=null;List<PhotoVault.Item> items=List.of();String error="";
+            byte[] unlocked=null;PhotoVault.Page items=null;String error="";
             try{
                 if(change){if(existing==null)throw new IllegalStateException();vault.wrap(existing,pass);}
-                else{unlocked=setup?vault.create(pass):vault.unlock(pass);if(!hide)items=vault.load(unlocked);}
+                else{unlocked=setup?vault.create(pass):vault.unlock(pass);if(!hide)items=vault.page(unlocked,0);}
             }catch(Exception e){error=change||setup?"Could not save password":"Incorrect password or unreadable vault";}
             finally{Arrays.fill(pass,'\0');if(existing!=null)Arrays.fill(existing,(byte)0);}
-            byte[] u=unlocked;List<PhotoVault.Item> result=items;String problem=error;
+            byte[] u=unlocked;PhotoVault.Page result=items;String problem=error;
             done.add(()->{
                 if(ticket!=epoch){if(u!=null)Arrays.fill(u,(byte)0);return;}
                 busy=false;
                 if(!problem.isEmpty()){if(u!=null)Arrays.fill(u,(byte)0);p.info(problem);return;}
                 if(change){p.back();p.info("Password changed");return;}
-                if(key!=null)Arrays.fill(key,(byte)0);key=u;hidden=result;
-                if(hide)hidePhoto(p);else p.go("Hidden");
+                if(key!=null)Arrays.fill(key,(byte)0);key=u;
+                if(hide)hidePhoto(p);else{showPage(result);p.go("Hidden");}
             });
         });
     }
@@ -138,7 +154,10 @@ final class PhotoAlbums {
             done.add(()->{
                 if(ticket!=epoch)return;busy=false;
                 if(!problem.isEmpty()){p.info(problem);return;}
-                hidden=hidden.stream().filter(v->!v.id().equals(item.id())).toList();selected=null;p.back();p.info("Photo restored to Library");
+                hidden=hidden.stream().filter(v->!v.id().equals(item.id())).toList();selected=null;
+                if(p.page.equals("Hidden Photo"))p.back();
+                if(pageCount>1)loadPage(p,pageIndex);
+                p.info("Photo restored to Library");
             });
         });
     }
@@ -198,6 +217,7 @@ final class PhotoAlbums {
                 }
                 if(stillConfirming){p.back();p.back();}
                 else if(privatePhoto&&p.page.equals("Hidden Photo")&&selected==null||!privatePhoto&&p.page.equals("Photo")&&p.photo==null)p.back();
+                if(privatePhoto&&pageCount>1)loadPage(p,pageIndex);
                 p.info("Photo deleted");
             });
         });
@@ -224,7 +244,13 @@ final class PhotoAlbums {
         p.title(privateGrid?"Hidden":p.fit(current,204,-19));
         if(privateGrid){
             if(key==null){p.mid("Album locked",180,284,-22,p.ink);p.button("Unlock",90,320,180,42,Display.BLUE,()->p.go("Hidden Gate"));return;}
+            if(busy){p.mid("Opening photos…",180,285,16,p.sub);return;}
             p.button("Password",232,38,114,32,0x687485,()->{p.open("Change Password");p.input="hidden.pass";});
+            if(pageCount>1){
+                if(pageIndex>0)p.button("Previous",12,556,108,44,Display.BLUE,()->loadPage(p,pageIndex-1));
+                p.mid((pageIndex+1)+" / "+pageCount,180,578,-15,p.ink);
+                if(pageIndex+1<pageCount)p.button("Next",240,556,108,44,Display.BLUE,()->loadPage(p,pageIndex+1));
+            }
         }
         List<BufferedImage> pictures=privateGrid?hidden.stream().map(PhotoVault.Item::image).toList():pictures(current);
         if(pictures.isEmpty()){p.mid("No photos yet",180,285,-21,p.ink);p.mid(privateGrid?"Hide photos from their Albums menu.":"Add photos using their Albums menu.",180,318,14,p.sub);}
@@ -232,7 +258,7 @@ final class PhotoAlbums {
         for(int i=0;i<pictures.size();i++){BufferedImage b=pictures.get(i);int index=i,x=10+i%columns*step,y=top+i/columns*step-p.scroll;
             if(y+size<=top||y>=614)continue;p.cover(b,x,y,size,size,5);
             int y0=Math.max(y,top),y1=Math.min(614,y+size);
-            p.hit(x,y0,size,y1-y0,()->{if(privateGrid){if(key!=null&&index<hidden.size()){selected=hidden.get(index);p.open("Hidden Photo");}}else{p.photo=b;p.photoOrigin="";p.open("Photo");}});
+            p.hit(x,y0,size,y1-y0,()->{if(privateGrid){if(!busy&&key!=null&&index<hidden.size()&&hidden.get(index).image()==b){selected=hidden.get(index);p.open("Hidden Photo");}}else{p.photo=b;p.photoOrigin="";p.open("Photo");}});
         }
         p.g.setClip(clip);p.limit=Math.max(0,((pictures.size()+columns-1)/columns)*step-(614-top));p.scroll=Math.min(p.scroll,p.limit);
     }

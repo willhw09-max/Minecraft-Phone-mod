@@ -17,7 +17,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     private String self="";
     Cloud(String name){
         if(!Wire.name(name))throw new IllegalArgumentException();
-        local=name;conversation=new PrivateConversation(name,this::event,this::encrypt);alias=local.matches("P[1-9][0-9]{6}");
+        local=name;conversation=new PrivateConversation(name,this::event,this::encrypt,committed::addLast);alias=local.matches("P[1-9][0-9]{6}");
     }
     private String incoming(String id){
         if(id.isEmpty())return "";
@@ -31,6 +31,9 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     }
 
     private final BlockingQueue<Object> inbound=new ArrayBlockingQueue<>(320);
+    // Reader-only results of a validated receipt. Drain before processing another wire
+    // event so a subsequent AWAY cannot discard the sender's message or its draft ACK.
+    private final ArrayDeque<P> committed=new ArrayDeque<>(2);
     private final BlockingQueue<Object> outbound=new ArrayBlockingQueue<>(128);
     private final StringBuilder buffer=new StringBuilder();
     private final ByteBuffer binary=ByteBuffer.allocate(106520);
@@ -96,6 +99,10 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
                 send(new P("VERIFY","",code));announced=true;
             }
             if(confirmed&&announced&&!connected){
+                // Older phones ignore this optional message and keep their ordinary calls and chat.
+                send(new P("APPS","","media1"));
+                send(new P("APPS","","scores1"));
+                send(new P("APPS","",CallVideo.CAPABILITY));
                 connected=true;peerEvent(this,new P("PRESENT",incoming(number),"0,0"));
             }
         }
@@ -127,7 +134,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     }
     private void event(P p){
         // Do not display data queued by a retired peer. Teardown events still end calls.
-        if(reading!=null&&!p.op().equals("END")&&!p.op().equals("ERR"))peerEvent(reading,p);
+        if(reading!=null&&!p.op().equals("END")&&!p.op().equals("ERR")&&!p.op().equals("LOG"))peerEvent(reading,p);
         else if(!closed&&!inbound.offer(p))close();
     }
     synchronized Object binding(String target){
@@ -136,6 +143,12 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     }
     synchronized boolean sendBound(P packet,Object expected){
         return expected!=null&&binding(packet.peer())==expected&&send(packet);
+    }
+    synchronized boolean mediaReady(String peer){
+        return binding(peer)!=null&&conversation.mediaReady(peer);
+    }
+    synchronized boolean hdVideo(String peer){
+        return binding(peer)!=null&&conversation.hdVideo(peer);
     }
     synchronized String safetyCode(String peer){
         Tunnel t=peers.get(outgoing(peer));
@@ -174,6 +187,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     }
     private void revoke(String number)throws IOException{
         approvedContacts.remove(number);away(number);
+        conversation.forgetReceipts(incoming(number));
         // Retain history and the number. Re-adding a removed contact requires a fresh comparison.
         if(identityFolder!=null)Files.deleteIfExists(identityFolder.resolve("verified-"+number+".txt"));
     }
@@ -328,6 +342,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
         writer=Thread.startVirtualThread(()->{
             try{
                 long ping=System.nanoTime();
+                FlightBudget budget=new FlightBudget();
                 while(!closed){
                     Object item=outbound.poll(1,TimeUnit.SECONDS);
                     if(System.nanoTime()-lastInbound>TimeUnit.SECONDS.toNanos(70))throw new EOFException();
@@ -337,6 +352,8 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
                     }
                     if(item instanceof Flight flight){
                         if(flight.owner().retired)continue;
+                        budget.pace(flight.data().remaining());
+                        if(flight.owner().retired||closed)continue;
                         if(flight.video())videoWrite=System.nanoTime();
                         socket.sendBinary(flight.data(),true).get(5,TimeUnit.SECONDS);
                         if(flight.video()){
@@ -347,6 +364,23 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
                 }
             }catch(Exception e){close();}
         });
+    }
+    // Throttle the serialized stream without dropping individual TLS records. Keep room for
+    // network jitter below the relay's 2 MiB and 256 binary messages per second limits.
+    private static final class FlightBudget {
+        private record Sent(long expires,int length){}
+        private final ArrayDeque<Sent> recent=new ArrayDeque<>();
+        private int used;
+        void pace(int bytes)throws InterruptedException{
+            for(;;){
+                long now=System.nanoTime();
+                while(!recent.isEmpty()&&recent.peekFirst().expires<=now)used-=recent.removeFirst().length;
+                if(used+bytes<=1_800_000&&recent.size()<220){
+                    used+=bytes;recent.addLast(new Sent(now+1_000_000_000L,bytes));return;
+                }
+                TimeUnit.NANOSECONDS.sleep(recent.peekFirst().expires-now);
+            }
+        }
     }
     synchronized boolean send(P p){
         if(closed||!tlsOnly||self.isEmpty())return false;
@@ -362,6 +396,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
             return outbound.offer(op+"\t"+n+"\t"+d+"\t\t");
         }
         if(op.equals("FRAME")&&frameWaiting())return true;
+        if((op.equals("VOICE")||op.equals("DROP"))&&outbound.size()>=64)return false;
         boolean ok=conversation.send(p);
         pcmRoom=conversation.activeRoom();return ok;
     }
@@ -415,6 +450,8 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
                 away(n);
                 try{
                     Tunnel t=new Tunnel(n,d);peers.put(n,t);
+                    // Preserve outstanding read receipts only across a return of the same verified device.
+                    if(!t.checked)conversation.forgetReceipts(incoming(n));
                     t.flight(t.stream.start(),false);
                 }catch(Exception e){failed(n);}
                 return null;
@@ -436,6 +473,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     }
     P read()throws Exception{
         while(!closed){
+            if(!committed.isEmpty())return committed.removeFirst();
             Object entry=inbound.poll(500,TimeUnit.MILLISECONDS);
             synchronized(this){
                 if(closed)break;

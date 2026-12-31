@@ -22,9 +22,13 @@ final class Utilities implements AutoCloseable {
     private Object level;
     private String scope="";
     private long next,played,scanAt,clockAt;
+    private final long[] chimedAt=new long[16];
+    private boolean lastScanLocked;
     private int fileTab,delay=1,editing=-1,deleteEvent=-1;
     private long deleteBefore;
     private Path memo;
+    private String memoPeer="";
+    private Object memoBinding;
     private List<Path> memos=List.of();
     private boolean loaded,confirmDelete;
     private byte[] sample;
@@ -62,33 +66,45 @@ final class Utilities implements AutoCloseable {
     }
     boolean recording(){return recording;}
     void leave(Phone p,String name){
-        if(p.page.equals("Voice Memos")){cancel();memo=null;sample=null;confirmDelete=false;}
+        if(p.page.equals("Voice Memos")){cancel();clearRecipient();memo=null;sample=null;confirmDelete=false;}
         if(p.page.equals("Shortcuts"))editing=-1;
         if(p.page.equals("Calendar"))deleteEvent=-1;
     }
     boolean back(Phone p){
         if(p.page.equals("Voice Memos")){
             if(recording){cancel();return true;}
+            if(!memoPeer.isEmpty()){clearRecipient();return true;}
             if(confirmDelete){confirmDelete=false;return true;}
             if(memo!=null){memo=null;sample=null;return true;}
         }
         if(p.page.equals("Shortcuts")&&editing>=0){editing=-1;p.scroll=0;return true;}
         return false;
     }
-    void suspend(Phone p){cancel();persist(p);}
+    private void clearRecipient(){memoPeer="";memoBinding=null;}
+    void suspend(Phone p){cancel();clearRecipient();persist(p);}
     void tick(Phone p,boolean focus){
+        if(!memoPeer.isEmpty()&&(!focus||p.alarm||p.net.incoming||!p.net.cloudMode||
+            !p.net.mediaReady(memoPeer)||memoBinding!=p.net.mediaBinding(memoPeer)))clearRecipient();
         if(recording&&(!focus||p.alarm||p.calling()||p.net.recording||!p.page.equals("Voice Memos")))cancel();
         for(int i=0;i<4;i++){Runnable work=replies.poll();if(work==null)break;work.run();}
         if(!loaded&&(p.page.equals("Voice Memos")||p.page.equals("Files"))){memoDir=p.album.dir.resolve("memos");list();}
-        if(p.now>=scanAt){
-            scanAt=p.now+1000;
-            for(int i=0;i<16;i++){
-                long when=event(p,i);
-                if(when>0&&when<=p.now&&!p.album.yes("event.seen"+i)){
-                    p.album.set("event.seen"+i,true);
-                    p.notify("","Calendar reminder","Calendar");if(!p.quiet())p.ping(4);break;
-                }
+    }
+    void reminders(Phone p){
+        boolean locked=p.shell.guarded(p);
+        if(p.alarm||p.net.incoming||p.links.visible()||p.now<p.noteUntil)return;
+        if(locked==lastScanLocked&&p.now<scanAt)return;
+        lastScanLocked=locked;scanAt=p.now+1000;
+        for(int i=0;i<chimedAt.length;i++){
+            long when=event(p,i);
+            if(when<=0||when>p.now||p.album.yes("event.seen"+i))continue;
+            // Chime once while locked. The visual reminder stays pending until it can be shown.
+            if(locked&&chimedAt[i]==when)continue;
+            if(!p.quiet()&&p.volume>0&&chimedAt[i]!=when){p.ping(4);chimedAt[i]=when;}
+            if(!locked){
+                p.notify("","Calendar reminder","Calendar");
+                p.album.set("event.seen"+i,true);
             }
+            break;
         }
     }
     private void list(){
@@ -142,7 +158,7 @@ final class Utilities implements AutoCloseable {
     }
     void openMemo(Phone p,Path path){
         if(!memos.contains(path))return;
-        p.open("Voice Memos");memo=path;sample=null;confirmDelete=false;p.scroll=0;
+        p.open("Voice Memos");clearRecipient();memo=path;sample=null;confirmDelete=false;p.scroll=0;
         io.submit(()->{
             try(var in=Files.newInputStream(Album.checkedMedia(p.album.dir,"memos",path,".pcm"),LinkOption.NOFOLLOW_LINKS)){
                 byte[] bytes=in.readNBytes(600001);if(bytes.length<2||bytes.length>600000||bytes.length%2!=0)throw new IOException();
@@ -187,39 +203,54 @@ final class Utilities implements AutoCloseable {
             return;
         }
         p.title("Voice Memos");
-        if(p.net.cloudMode)p.limit=p.scroll=0;
         Path f=memo;byte[] b=sample;
         if(b==null){p.mid("Opening…",180,250,16,p.sub);return;}
         p.mid(memoLabel(f),180,112,-19,p.ink);
         for(int i=0;i<79;i++){int h=2+Math.abs((int)b[Math.min(b.length-1,(int)((long)i*b.length/79)|1)])/3;p.rect(23+i*4,181-h,3,2*h,2,RED);}
         p.button("Play",17,243,156,44,BLUE,()->p.net.play(b));
         p.button(confirmDelete?"Delete now":"Delete",184,243,158,44,RED,()->{
+            clearRecipient();
             if(!confirmDelete){confirmDelete=true;return;}
             memo=null;sample=null;
             io.submit(()->{try{Files.delete(Album.checkedMedia(p.album.dir,"memos",f,".pcm"));replies.add(()->loaded=false);}
                 catch(IOException ex){replies.add(()->p.info("Could not delete memo"));}});
         });
-        if(p.net.cloudMode){
-            p.mid("Saved on this phone",180,338,-18,p.ink);
-            p.mid("Sharing memos needs a private relay.",180,373,15,p.sub);
-            p.button("Wi-Fi settings",40,418,280,44,BLUE,()->p.open("Wi-Fi"));return;
+        if(!memoPeer.isEmpty()){
+            p.limit=p.scroll=0;
+            String to=memoPeer;
+            p.mid(p.fit("Send to "+p.displayPeer(to)+"?",312,-20),180,352,-20,p.ink);
+            p.mid("This recording will appear in Messages.",180,388,15,p.sub);
+            p.button("Send recording",37,431,286,46,BLUE,()->{
+                boolean sent;
+                synchronized(p.net){
+                    sent=f.equals(memo)&&sample==b&&to.equals(memoPeer)&&p.net.cloudMode&&
+                        memoBinding!=null&&memoBinding==p.net.mediaBinding(to)&&p.net.sendMemo(to,b);
+                }
+                clearRecipient();p.info(sent?"Sending recording…":"Recording not sent");
+            });
+            AppPanel.action(p,"Cancel",37,491,286,p.sub,this::clearRecipient);
+            return;
         }
-        if(!p.net.online||p.net.contacts.isEmpty()){
+        List<String> contacts=p.net.contacts.stream().filter(to->!p.net.blocked.contains(to)&&(!p.net.cloudMode||Circle.online(p,to))).sorted().toList();
+        if(!p.net.online||contacts.isEmpty()){
             p.limit=p.scroll=0;
             p.mid("Saved on this phone",180,338,-18,p.ink);
-            p.mid(p.net.online?"Add a contact to send a voice message.":"Connect to a private relay to share it.",180,373,15,p.sub);
+            p.mid(p.net.online?Circle.emptyHint(p):"Connect to Pocket Cloud to share it.",180,373,15,p.sub);
             AppPanel.action(p,p.net.online?"Open Contacts":"Wi-Fi settings",40,418,280,p.accent,()->p.open(p.net.online?"Contacts":"Wi-Fi"));
             return;
         }
         p.text("Send voice message",20,322,-18,p.ink);
-        List<String> contacts=List.copyOf(p.net.contacts);
         AppPanel.group(p,351,605,contacts.size(),52,(i,y)->{
             String to=contacts.get(i);
             if(i>0)p.rect(31,y,313,1,0,p.line);
-            p.text(p.fit(to,225,16),31,y+26,16,p.ink);p.right("Send",328,y+26,-15,p.accent);
+            p.text(p.fit(p.displayPeer(to),225,16),31,y+26,16,p.ink);p.right(p.net.cloudMode?"Choose":"Send",328,y+26,-15,p.accent);
             AppPanel.tap(p,16,y,328,52,351,605,()->{
-                if(!p.net.online||p.net.cloudMode||!p.net.contacts.contains(to)){p.info("Contact unavailable");return;}
-                p.info(p.net.sendMemo(to,b)?"Sent to relay":"Connect first");
+                if(!p.net.online||!p.net.contacts.contains(to)||!p.net.mediaReady(to)){p.info("Contact unavailable");return;}
+                if(p.net.cloudMode){
+                    Object binding=p.net.mediaBinding(to);
+                    if(binding==null){p.info("Contact unavailable");return;}
+                    memoPeer=to;memoBinding=binding;confirmDelete=false;
+                }else p.info(p.net.sendMemo(to,b)?"Sending recording…":"Connect first");
             });
         });
     }
@@ -231,7 +262,7 @@ final class Utilities implements AutoCloseable {
         AppPanel.link(p,"Folder",338,89,p.accent,p.openFolder);
         String[] tabs={"Photos","Videos","Memos","Notes"};
         AppPanel.tabs(p,119,tabs,fileTab,n->fileTab=n);
-        List<?> items=fileTab==0?p.album.pics:fileTab==1?p.recorder.clips():fileTab==2?memos:List.of("Notes");
+        List<?> items=fileTab==0?List.copyOf(p.album.pics):fileTab==1?p.recorder.clips():fileTab==2?memos:List.of("Notes");
         if(items.isEmpty()){
             String[] icons={"Library","Camera","Voice Memos","Notes"};
             String[] titles={"No photos yet","No videos yet","No memos yet","No notes yet"};
@@ -331,7 +362,7 @@ final class Utilities implements AutoCloseable {
     boolean schedule(Phone p,String title,long when){
         if(title.isBlank()||when<=p.now)return false;
         for(int i=0;i<16;i++)if(event(p,i)<=0){
-            p.album.set("event.title"+i,title.strip());p.album.set("event.seen"+i,false);p.album.set("event.when"+i,when);return true;
+            chimedAt[i]=0;p.album.set("event.title"+i,title.strip());p.album.set("event.seen"+i,false);p.album.set("event.when"+i,when);return true;
         }
         return false;
     }

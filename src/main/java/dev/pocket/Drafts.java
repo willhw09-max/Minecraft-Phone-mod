@@ -49,18 +49,18 @@ final class Drafts {
         Pending item=pending.get(peer);
         if(item!=null&&item.id.equals(nonce))pending.remove(peer);
     }
-    void controls(Phone p){
+    void controls(Phone p,int extra){
         String peer=p.peer,key="chat."+peer;
         if(!unconfirmed.containsKey(peer))return;
-        p.rect(12,449,336,56,14,p.tile);
-        p.text("Unconfirmed draft",23,466,-13,p.ink);
-        p.text(p.fit(unconfirmed.get(peer),143,12),23,487,12,p.sub);
-        p.button("Swap",174,457,77,38,Display.BLUE,()->{
+        p.rect(12,449-extra,336,56,14,p.tile);
+        p.text("Unconfirmed draft",23,466-extra,-13,p.ink);
+        p.text(p.fit(unconfirmed.get(peer),143,12),23,487-extra,12,p.sub);
+        p.button("Swap",174,457-extra,77,38,Display.BLUE,()->{
             String current=p.get(key);
             p.inputs.put(key,unconfirmed.remove(peer));
             if(!current.isEmpty())unconfirmed.put(peer,current);
             p.select=false;
         });
-        p.button("Discard",257,457,83,38,Display.RED,()->unconfirmed.remove(peer));
+        p.button("Discard",257,457-extra,83,38,Display.RED,()->unconfirmed.remove(peer));
     }
 }

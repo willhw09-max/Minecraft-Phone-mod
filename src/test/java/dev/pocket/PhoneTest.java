@@ -50,10 +50,10 @@ public final class PhoneTest {
             p.type("clock");tap(p,56,129,"Clock");tap(p,248,358,"Clock");check(p.stopStart>0,"stopwatch");
             p.home();tap(p,54,352,"Camera");p.frame=Display.art("Frog Pond");tap(p,179,579,"Camera");
             tap(p,55,575,"Library");tap(p,60,129,"Photo");tap(p,179,584,"Home");check(p.album.custom!=null,"photo wallpaper");
-            p.open("Network");tap(p,131,299,"Network");p.type("private-session-value");p.key(65,true,"");p.key(86,true,"pasted");
-            check(p.get("token").equals("pasted"),"replace");
-            p.key(259,false,"");check(p.get("token").equals("paste"),"backspace");
-            p.input="host";p.key(259,false,"");check(p.get("token").isEmpty(),"host edit clears old credentials");
+            p.open("Network");draw(p);check(p.page.equals("Wi-Fi"),"old manual route redirects to Cloud setup");
+            p.home();p.open("Search");p.type("replace me");p.key(65,true,"");p.key(86,true,"pasted");
+            check(p.get("search").equals("pasted"),"replace");
+            p.key(259,false,"");check(p.get("search").equals("paste"),"backspace");p.home();
             p.thread("Taylor");p.type("first");p.thread("Robin");p.type("second");
             check(p.get("chat.Taylor").equals("first")&&p.get("chat.Robin").equals("second"),"notification switches draft identity");
             p.net.recording=true;p.tick(.05,false);check(!p.net.recording,"leaving the screen cancels a voice note");
@@ -79,8 +79,8 @@ public final class PhoneTest {
             Phone a=new Phone(dir.resolve("alex"),"Alex");Phone b=new Phone(dir.resolve("taylor"),"Taylor")){
             Thread.startVirtualThread(server::run);
             for(Phone p:List.of(a,b)){
-                p.home();p.open("Network");p.inputs.put("port",""+server.port());p.inputs.put("token",p==a?aKey:bKey);
-                tap(p,102,522,"Network");waitFor("online",()->p.net.online);p.home();
+                p.home();p.net.connect("127.0.0.1",server.port(),p==a?aKey:bKey);
+                waitFor("online",()->p.net.online);p.home();
             }
             a.open("Contacts");tap(a,324,55,"New Contact");a.type("Taylor");tap(a,180,249,"Contacts");
             waitFor("request",()->b.net.requests.contains("Alex"));b.open("Contacts");tap(b,288,111,"Contacts");
@@ -89,6 +89,7 @@ public final class PhoneTest {
             a.home();tap(a,220,582,"Messages");tap(a,120,112,"Thread");a.type("Meet at spawn");tap(a,315,589,"Thread");
             waitFor("mail",()->b.net.messages("Alex").size()==1);b.tick(.05,true);
             tap(b,109,57,"Thread");check(b.get("chat.Alex").isEmpty(),"thread address");
+            draw(b); // A receipt requires a visible message, not just a route change.
             waitFor("read receipt",()->a.net.messages("Taylor").getFirst().read());
             b.type("Draft");b.home();b.thread("Alex");check(b.get("chat.Alex").equals("Draft"),"draft survives background");
             a.album.save(Display.art("Frog Pond"),false);a.location=()->"XYZ 12, 65, 37";
@@ -113,6 +114,9 @@ public final class PhoneTest {
             a.net.frame(Display.art("Night Watch"));waitFor("frame",()->b.net.frames.containsKey("Alex"));
             tap(a,180,461,"Call");waitFor("frame clear",()->b.net.frames.isEmpty());
             if(Webcam.available()){
+            check(a.net.active&&!a.net.cloudMode&&!a.net.camera,"private call with game video stopped");
+            // A transient status banner covers the header. Test the actual webcam control once it clears.
+            a.noteUntil=0;
             tap(a,292,52,"Webcam");
             check(a.webcamCall.isEmpty(),"opening webcam screen does not capture");
             tap(a,155,525,"Webcam");

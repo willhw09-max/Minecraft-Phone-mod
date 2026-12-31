@@ -1,5 +1,5 @@
 """Append verified redistributable Qwen2.5 weights to a slim Pocket JAR.
-Usage: python bundle_models.py --model-store PATH --jar build/Pocket-1.11.0.jar --output PATH
+Usage: python bundle_models.py --model-store PATH --jar build/Pocket-1.11.3.jar --output PATH
 Weights are uncompressed GGUF resources (already quantized). No network or model runtime execution.
 """
 import argparse, hashlib, json, pathlib, shutil, zipfile, os

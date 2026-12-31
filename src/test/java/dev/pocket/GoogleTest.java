@@ -25,7 +25,7 @@ public class GoogleTest {
         public void close(){closed=true;}
     }
     static void draw(Phone p){p.transition=p.wake=p.noticeStart=0;p.noteUntil=0;p.render();}
-    static void tap(Phone p,int x,int y){draw(p);p.click(x,y,0);}
+    static void tap(Phone p,int x,int y){draw(p);p.click(x,y,0);p.release(x,y);}
     public static void main(String[] args)throws Exception{
         Path dir=Files.createTempDirectory("pocket-google-test");
         Fake mock=new Fake();

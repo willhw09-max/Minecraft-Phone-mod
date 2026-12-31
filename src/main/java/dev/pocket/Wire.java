@@ -130,6 +130,12 @@ final class Wire {
             queue.removeIf(p->p.op().equals("DROP")&&p.peer().equals(peer)&&p.id().equals(id));
             notifyAll();
         }
+        /** Revoke only unsent legacy audio for this call. A packet already taken by the writer cannot be recalled. */
+        synchronized void discardAudio(String room){
+            if(room.isEmpty())return;
+            queue.removeIf(p->p.op().equals("AUDIO")&&p.id().equals(room));
+            notifyAll();
+        }
         synchronized void send(P p) {
             if(socket.isClosed())return;
             switch(p.op()){

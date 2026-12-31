@@ -75,7 +75,7 @@ final class Quality {
         p.mid("Current display   "+p.density*360+" × "+p.density*640,180,482,-17,p.ink);
         p.mid("Automatic lowers resolution when rendering",180,522,14,p.sub);
         p.mid("takes too long. It also checks free memory.",180,544,14,p.sub);
-        p.mid("Call video uses a separate resolution.",180,580,14,p.sub);
+        p.mid("FaceTime adjusts separately, up to 1080p.",180,580,14,p.sub);
     }
 }
 

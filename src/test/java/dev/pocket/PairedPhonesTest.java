@@ -89,10 +89,18 @@ public final class PairedPhonesTest {
     }
     public static void main(String[] args)throws Exception{
         Path root=Files.createTempDirectory(Path.of("build"),"pair-check-");
+        // Parallel game-version suites restart Alex while Blair reconnects to the saved port.
+        // Give this test its own loopback endpoint instead of competing for the LAN default.
+        Path portFile=Files.createDirectories(root.resolve("Alex/owner-alex/paired")).resolve("port.txt");
+        try(ServerSocket probe=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){
+            Files.writeString(portFile,Integer.toString(probe.getLocalPort()));
+        }
         String id,number;
+        String boundPort;
         try(Device a=new Device(root,"Alex");Device b=new Device(root,"Blair");Device c=new Device(root,"Casey");
             Comms guest=new Comms("Guest")){
             id=a.peers.fingerprint();number=a.net.number;
+            boundPort=Files.readString(portFile);
             a.connect(guest,a.host.invite("Guest"));
             waitFor("guest present",()->a.net.present.contains("Guest"));
             String raw=a.peers.code();
@@ -133,6 +141,7 @@ public final class PairedPhonesTest {
         }
         try(Device b=new Device(root,"Blair");Device a=new Device(root,"Alex")){
             check(a.peers.fingerprint().equals(id)&&a.net.number.equals(number),"stable identity & number");
+            check(Files.readString(portFile).equals(boundPort),"paired host regained its port after restart");
             waitFor("automatic reconnect",()->a.net.present.contains(b.name)&&b.net.present.contains(a.name));
             waitFor("local history",()->a.net.messages(b.name).size()>=3&&b.net.messages(a.name).size()>=3);
             check(a.net.events.stream().noneMatch(e->e.type().equals("message")||e.text().equals("Contact added")),"no alerts for restored chats");

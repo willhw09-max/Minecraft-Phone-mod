@@ -19,7 +19,7 @@ final class Everyday {
         String first,second;
         if(!live){
             first="Connect to see your "+(blocked?"blocked contacts.":app.equals("Messages")?"messages.":"contacts.");
-            second="You can use Cloud or pair locally.";
+            second="Open Wi-Fi to connect to Pocket Cloud.";
         }else if(blocked){
             first="People you block will appear here.";
             second="Tap a name to unblock them.";
@@ -84,6 +84,7 @@ final class Everyday {
             case "Health"->"Distance travelled";
             case "Circle"->"Private posts";
             case "Widgets"->"Home Screen tiles";
+            case "Keybinds"->"Keyboard and mouse controls";
             default->n.startsWith("@")?"Community app":"Game";
         };
     }

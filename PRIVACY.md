@@ -1,8 +1,8 @@
 # Pocket privacy
 
-**Pocket 1.11.0 · Minecraft Java Edition**
+**Pocket 1.11.3 · Minecraft Java Edition**
 
-You can use the phone offline. Calls, websites, Pocket Cloud and private hosting each use a different connection. This page explains what goes where and how to ask for a change.
+You can use the phone offline. This page explains what stays on your computer, what Pocket Cloud and websites receive, and how to ask for a change.
 
 ## Pocket Cloud and Pocket Verification
 
@@ -14,7 +14,7 @@ Pocket uses an identifier derived from your Discord ID to find your number when 
 
 The relay runs on Cloudflare. Cloudflare processes network addresses. Pocket uses a rotating identifier based on part of the address to limit abuse. The relay can see which phones communicate, when they connect and how much data passes between them.
 
-In 1.11.0, verified phones encrypt Cloud messages, photos and calls before they pass through the relay. Compare all eight groups of your safety code with the other person through a separate trusted channel. Older beta.11 Cloud clients allowed the relay to read and hear content. A recipient can still copy or record what you send. Linking doesn’t send your phone conversations to Discord.
+Since Pocket 1.11.0, verified phones have encrypted Cloud messages, photos and calls before they pass through the relay. Compare all eight groups of your safety code with the other person through a separate trusted channel. Older beta.11 Cloud clients allowed the relay to read and hear content. A recipient can still copy or record what you send. Linking doesn’t send your phone conversations to Discord.
 
 ## Disconnecting, switching devices and deletion
 
@@ -26,7 +26,9 @@ To ask about your data, correct it, or request deletion of a Discord link or Clo
 
 For misconduct or an appeal, use [#report-a-user](https://discord.com/channels/1587566354083487817/1587919609447587962). For an intimate image shared without consent, go directly to **#legal-requests**. Describe where it appeared. Don’t forward the image. Discord processes the information you submit. Invited people, administrators and people with Manage Threads can read private threads. Closing a thread leaves its messages in place.
 
-## Private connections
+## Older private connections
+
+Pocket 1.11.3 offers Pocket Cloud in **Wi-Fi & calling**. The details below apply to older versions that offered [phone pairing](PAIRING.md) or [private relays](RELAY.md).
 
 **Pairing two phones** shares a private network address, port, player name, number, device fingerprint and a temporary secret. Both computers can see each other’s network address. Pairings and a limited chat history are saved on the computer. Paired chat history is unencrypted on disk. Forgetting a phone removes its local pairing and paired history. Clipboard history and backups may still contain copies.
 
@@ -36,7 +38,9 @@ For misconduct or an appeal, use [#report-a-user](https://discord.com/channels/1
 
 - A passcode locks the phone interface. Anyone who can read the profile folder may still be able to read its files. Hidden photos have a separate password.
 - A photo can show where you are. Check **Include capture XYZ** before sharing. **Find My** shares coordinates while both friends have it open, for up to 60 seconds.
-- You choose when to use a microphone, share game video or record a clip with sound. Putting the phone away can leave a call running.
+- Calls start with the microphone and camera off, including when you answer with a shortcut. You choose when to talk, share game video or record a clip with sound. Pocket Cloud uses the in-game cameras. If you put the phone away, the call bar shows which inputs are still on. Open the call and tap **Mute** to turn off your microphone or **Stop** to stop sharing video.
+- Names you give contacts are saved locally in this profile’s `phone.properties`. Pocket doesn’t send them to your contacts or the relay. Anyone who can read the file can see the names. Use **Edit → Use original name → Save** on a contact to remove a saved name.
+- Keybinds reads Minecraft’s registered controls to show which keys are in use. It saves Pocket assignments in Minecraft’s options for this profile.
 - Google, YouTube and TikTok use their websites through a browser on your PC. Sites can see your connection. Use **Clear** to remove remembered browser data. Turning off **Remember** alone leaves existing cookies.
 - The offline guide runs locally. Optional [Assistant](ASSISTANT.md) features can send a game snapshot to a local model or a typed search query to Google. Check those switches before asking a question.
 

@@ -1,8 +1,28 @@
 # What changed in Pocket
 
+## 1.11.3 · Minecraft 1.20.1, 1.21.11 and 26.3
+
+[Downloads](README.md#downloads) · [Player guide](GUIDE.md) · [Verify a file](VERIFY.md)
+
+### Contacts
+
+Open a friend’s card and tap **Edit**. Save up to 32 characters, including spaces and emoji. Your phone uses that name for messages, calls and alerts. The number stays on the card. To go back, choose **Edit → Use original name → Save**. Names stay with your account in this profile.
+
+### Playing with the phone in hand
+
+- Press **Esc** to lower the phone and **J** to tuck it away. Choose a side in Settings. If a tool needs that hand, Pocket uses the other one when it’s free.
+- The new **Keybinds** app reads Minecraft’s Controls menu. You can see which keys are free, check conflicts and assign shortcuts without leaving the phone. Only **K** and **J** are bound by default.
+- Bind **Answer in background** to take a call without opening the phone. A bar at the top shows the timer, microphone and camera status.
+- The FaceTime preview and selfie angle follow the hand holding the phone. Video adjusts to your computer and connection, up to 1080p with a compatible friend.
+- **Settings → User Guide** has 36 searchable articles. The offline Assistant uses recipes for your Minecraft version.
+
+### Before upgrading from 1.11.0
+
+The call setup screen now offers [Pocket Cloud](CLOUD.md) only. Direct pairing and private hosting are still documented for older versions. Keep your profile’s `pocket` folder when you replace the JAR.
+
 ## 1.11.0
 
-[Download for Minecraft 1.20.1, 1.21.11 or 26.3](README.md#downloads)
+[Original 1.11.0 downloads](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.0)
 
 ### A number you can take with you
 

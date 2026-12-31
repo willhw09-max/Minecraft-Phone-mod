@@ -1,12 +1,12 @@
 # Pocket Cloud
 
-You and a friend can play in different worlds, even on different versions of Minecraft. Both of you need Pocket 1.11.0 and a connection to Pocket Cloud. If you’re on the same home network and want to skip Discord, [pair the phones directly](PAIRING.md).
+Pocket Cloud lets you message and call a friend even if you play on different servers or Minecraft versions. Both of you need to sign in. [Calls](CALLING.md) are one-to-one. For HD video, use Pocket 1.11.2 or newer on both phones.
 
 **Upgrading an older phone?** Open the Minecraft profile that already has the number. Keep its `pocket` folder. Link that phone before you move to another computer. Numbers from the private verification test are separate.
 
 ## Sign in
 
-1. Press **K** in a world. Open **Settings → Wi-Fi & calling**. If the notice doesn’t appear, tap **Pocket Cloud**. Read the notice and choose **Agree & continue**. **Stay offline** takes you back to your phone.
+1. Press **K** in a world. Open **Settings → Wi-Fi & calling**. Read the notice and choose **Agree & continue**. **Stay offline** takes you back to your phone.
 2. Tap **Join Discord** if you haven’t joined [Files Pocket Phone](https://discord.gg/QwmKujGrPa). Then choose **Get a code**. You have five minutes.
 3. Open [#verify-pocket](https://discord.com/channels/1587566354083487817/1587929231143477308) and run `/pocket link`. Enter your code in the private form. Never paste it into chat or a direct message.
 4. Compare the short codes on both screens. If they match, approve in Discord. Back on your phone, tap **Check approval**. Verify the account name and choose **Verify & connect**.
@@ -24,7 +24,7 @@ On the same profile, open Wi-Fi and choose **Connect** after the notice. You nor
 
 Sign in with the Discord account you linked before. When Discord offers to move your number, check the matching code. On the new phone, review the account and choose **Restore & connect**.
 
-Your number, contacts and blocks move to the new phone. The old phone signs out. Your previous conversations, photos and notes stay on the original profile. A friend may need to check your new safety code before the next call.
+Your number, contacts and blocks move to the new phone. The old phone signs out. The [names you gave your contacts](GUIDE.md#rename-a-contact), previous conversations, photos and notes stay on the original profile. A friend may need to check your new safety code before the next call.
 
 ## If you get stuck
 

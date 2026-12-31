@@ -18,7 +18,58 @@ public final class LiveImportsTest {
         }
         throw new AssertionError(s);
     }
+    private static void metadataBinding()throws Exception{
+        Path base=Files.createTempDirectory("pocket-photo-binding"),root=base.resolve("pocket");
+        var info=new PhotoDetails(1_700_000_000_000L,"minecraft:plains","XYZ 11, 22, 33");
+        var original=new BufferedImage(41,32,BufferedImage.TYPE_INT_RGB);
+        original.setRGB(2,3,0xffb43618);
+        var replacement=new BufferedImage(19,12,BufferedImage.TYPE_INT_RGB);
+        replacement.setRGB(2,3,0xff1818bc);
+        Path png;
+        try(Album album=new Album(root)){
+            album.io.submit(()->{}).get();album.save(original,false,info);album.io.submit(()->{}).get();
+            png=album.pathOf(original);
+            check(info.equals(album.detailsOf(original))&&info.equals(PhotoDetails.read(png)),"capture details bound and persisted");
+            check(Files.mismatch(png,album.exportScreenshot(original))==-1,"unchanged full-resolution export remains exact");
+            var originalTime=Files.getLastModifiedTime(png);
+            ImageIO.write(replacement,"png",png.toFile());
+            // Even an overwrite with deliberately preserved timestamps must not inherit a v2 sidecar.
+            Files.setLastModifiedTime(png,originalTime);
+            check(PhotoDetails.read(png)==null,"changed PNG cannot inherit capture facts");
+            var exported=ImageIO.read(album.exportScreenshot(original).toFile());
+            check(exported.getWidth()==41&&exported.getRGB(2,3)==original.getRGB(2,3),"export still matches displayed selection after external replacement");
+            album.updatePhoto(png);
+            check(album.detailsOf(original)==null&&album.pics.size()==1&&album.pics.getFirst().getWidth()==19&&
+                album.detailsOf(album.pics.getFirst())==null,"live reload discards stale capture information");
+            Files.delete(png);album.updatePhoto(png);
+            ImageIO.write(replacement,"png",png.toFile());album.updatePhoto(png);
+            check(album.detailsOf(album.pics.getFirst())==null,"external filename reuse does not resurrect old coordinates");
+        }
+        try(Album album=new Album(root)){
+            album.io.submit(()->{}).get();
+            check(album.pics.size()==1&&album.detailsOf(album.pics.getFirst())==null,"restart does not reattach obsolete sidecar");
+        }
+        Path legacy=root.resolve("photos/legacy.png");ImageIO.write(original,"png",legacy.toFile());
+        Path legacyInfo=root.resolve("photos/.captures/legacy.png.info");
+        try(var out=new DataOutputStream(Files.newOutputStream(legacyInfo))){
+            out.writeInt(0x50494331);out.writeLong(info.time());out.writeUTF(info.biome());out.writeUTF(info.coordinates());
+        }
+        var stamp=java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L);
+        Files.setLastModifiedTime(legacy,stamp);Files.setLastModifiedTime(legacyInfo,stamp);
+        check(info.equals(PhotoDetails.read(legacy)),"legacy metadata remains readable for non-newer image");
+        Files.setLastModifiedTime(legacy,java.nio.file.attribute.FileTime.fromMillis(stamp.toMillis()+10_000));
+        check(PhotoDetails.read(legacy)==null,"legacy metadata rejected when image is newer");
+        Path blocked=base.resolve("blocked/pocket");
+        try(Album album=new Album(blocked)){
+            album.io.submit(()->{}).get();
+            Files.writeString(blocked.resolve("photos/.captures"),"synthetic blocked sidecar path");
+            album.save(original,false,info);album.io.submit(()->{}).get();
+            check(Files.isRegularFile(album.pathOf(original))&&album.detailsOf(original)==null&&
+                album.error.equals("Saved photo without location details"),"failed sidecar leaves image but no in-memory location");
+        }
+    }
     public static void main(String[] args)throws Exception{
+        metadataBinding();
         Path base=Files.createTempDirectory("pocket-live"),root=base.resolve("pocket");
         try(Phone p=new Phone(root,"Alex")){
             p.home();p.open("Files");p.render();

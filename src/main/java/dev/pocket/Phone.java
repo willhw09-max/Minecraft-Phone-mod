@@ -11,7 +11,7 @@ import java.util.function.*;
 
 /** Retained, world-independent phone. All interaction and layout are on the client thread. */
 final class Phone extends Display implements AutoCloseable {
-    static final String[] APPS={"FaceTime","Phone","Contacts","Craftle","Checkers","Chess","Fence Wars","Flappy Cluck","Shipwrecked","Slime Trail","Clock","Pixel Paddle","Camera","Library","8 Block Pool","Stone Paper Scissors","Google","Maps","Snap","Notes","Weather","Music","YouTube","Assistant","TikTok","Game Center","Arcade","AirDrop","Find My","Wallet","Files","Voice Memos","Compass","Calendar","Shortcuts","Health","Circle","Widgets"};
+    static final String[] APPS={"FaceTime","Phone","Contacts","Craftle","Checkers","Chess","Fence Wars","Flappy Cluck","Shipwrecked","Slime Trail","Clock","Pixel Paddle","Camera","Library","8 Block Pool","Stone Paper Scissors","Google","Maps","Snap","Notes","Weather","Music","YouTube","Assistant","TikTok","Game Center","Arcade","AirDrop","Find My","Wallet","Files","Voice Memos","Compass","Calendar","Shortcuts","Health","Circle","Widgets","Keybinds"};
     static final List<String> OPTIONAL_APPS=List.of("Google","Maps","Snap","Notes","Weather","Music","YouTube","Assistant","TikTok");
     static final String[] DOCK={"App Store","Settings","Messages","Rail Runners"};
     static final int[] CASES={0xd5333e,0x23c9de,0x363740,0xffc22e,0xad85ef,0x58c994};
@@ -19,6 +19,8 @@ final class Phone extends Display implements AutoCloseable {
     static final DateTimeFormatter DATE=DateTimeFormatter.ofPattern("EEEE, MMMM d",Locale.ENGLISH);
     BufferedImage portrait,landscape,body,side,alert;
     final Quality quality=new Quality();
+    final KeybindsUI keybinds=new KeybindsUI();
+    final ContactNames contactNames=new ContactNames();
     final SettingsUI settingsUI=new SettingsUI();
     final UserGuide userGuide=new UserGuide();
     final NetworkUI networkUI=new NetworkUI();
@@ -50,7 +52,7 @@ final class Phone extends Display implements AutoCloseable {
     final Alerts alerts=new Alerts();
     private String paintedCall="";
     String paintedPage="";
-    private boolean paintedAlarm;
+    private boolean paintedAlarm,paintedBanner;
     private long paintedAccount;
     final PhotoAlbums photoAlbums;
     final VideoRecorder recorder;
@@ -77,7 +79,9 @@ final class Phone extends Display implements AutoCloseable {
     }
     final LinkedHashMap<String,BufferedImage> recent=new LinkedHashMap<>();
     final Map<String,String> inputs=new HashMap<>();
-    record Route(String name,String peer){}
+    record Route(String name,String peer,NotesUI.Draft note){
+        Route(String name,String peer){this(name,peer,null);}
+    }
     final Deque<Route> stack=new ArrayDeque<>();
     private long invitationUntil;
     private String challengeTitle="";
@@ -88,6 +92,16 @@ final class Phone extends Display implements AutoCloseable {
     Comms.Retry retryPrompt;
     boolean sharePosition,outbound,selfie,ready=true,alarm,focused,select,dragging;
     volatile BufferedImage frame;
+    private record CaptureBinding(BufferedImage image,PhotoDetails details){}
+    private volatile CaptureBinding captureBinding;
+    void bindCaptureDetails(BufferedImage image,PhotoDetails details){
+        captureBinding=image==null||details==null?null:new CaptureBinding(image,details);
+    }
+    PhotoDetails captureDetails(BufferedImage image){
+        var bound=captureBinding;
+        return image!=null&&frame==image&&bound!=null&&bound.image()==image?bound.details():null;
+    }
+    void clearCaptureDetails(){captureBinding=null;}
     boolean directPreview,requestPhoto;
     BufferedImage photo;
     Runnable openFolder=()->{},openWifi=()->{},openVideos=()->{};
@@ -102,7 +116,6 @@ final class Phone extends Display implements AutoCloseable {
         community=new CommunityApps(path);imports.start(path);album=new Album(path);photoAlbums=new PhotoAlbums(album);music=new MusicUI(path.resolve("music")); recorder=new VideoRecorder(path.resolve("videos"));net=new Comms(name);density(album.yes("standard")?1:2);
         quality.load(this);shell.arm(this);
         caseRgb=number("case",CASES[0]);volume=Math.clamp(number("volume",3),0,4);ring=Math.floorMod(number("ring",0),3);
-        inputs.put("host",album.get("host","127.0.0.1")); inputs.put("port",album.get("port","24751"));inputs.put("pin",album.get("pin",""));
         net.mediaPacket=drop::offer;
         games.finished=(game,score,won,player)->center.record(this,game,score,won,player);
         games.readStat=key->number("play."+key,0);
@@ -133,7 +146,8 @@ final class Phone extends Display implements AutoCloseable {
     boolean video(){return net.active&&net.video&&net.camera;}
     String webcamCall="";
     BufferedImage webcamPreview;
-    boolean callSelfie=true;
+    boolean callSelfie;
+    Runnable minimizeCall=()->{};
     private String cameraCallId="";
     boolean callGameVideo(){return page.equals("Call")&&video()&&webcamCall.isEmpty();}
     boolean captureFront(){return page.equals("Camera")?selfie:callGameVideo()&&callSelfie;}
@@ -141,20 +155,20 @@ final class Phone extends Display implements AutoCloseable {
     void syncCallCamera(){
         String id=net.callId;
         if(!cameraCallId.equals(id)){
-            cameraCallId=id;callSelfie=true;
-            if(page.equals("Call")||page.equals("Webcam"))frame=null;
+            cameraCallId=id;callSelfie=false;
+            if(page.equals("Call")||page.equals("Webcam")){frame=null;clearCaptureDetails();}
         }
     }
     void stopCallGameCamera(){
         if(webcamCall.isEmpty()&&net.camera)net.camera(false);
-        if(page.equals("Call")||page.equals("Webcam"))frame=null;
+        if(page.equals("Call")||page.equals("Webcam")){frame=null;clearCaptureDetails();}
     }
     void toggleCallCamera(){
         if(!page.equals("Call")||!net.active||!net.video)return;
         syncCallCamera();
-        if(!webcamCall.isEmpty()){endWebcam();frame=null;return;}
+        if(!webcamCall.isEmpty()){endWebcam();frame=null;clearCaptureDetails();return;}
         if(net.camera){stopCallGameCamera();return;}
-        frame=null;net.camera(true);
+        frame=null;clearCaptureDetails();net.camera(true);
     }
     void flipCallCamera(){
         if(!page.equals("Call")||!net.active||!net.video||!webcamCall.isEmpty())return;
@@ -162,7 +176,7 @@ final class Phone extends Display implements AutoCloseable {
         boolean sharing=callGameVideo();
         // Revoke queued captures/JPEGs from the old lens before switching. No device access.
         if(sharing)net.camera(false);
-        callSelfie=!callSelfie;frame=null;
+        callSelfie=!callSelfie;frame=null;clearCaptureDetails();
         if(sharing)net.camera(true);
     }
     void openCallWebcam(){
@@ -219,15 +233,19 @@ final class Phone extends Display implements AutoCloseable {
     void away(long elapsedNanos){
         sideChat.close(this);if(arcade.round instanceof SoundRound sound)sound.stop(this);callInMenu=false;shell.hide(this);tools.suspend(this);tools.leftWorld();drop.cancel();circle.tick(this,false);
         // Keep relay history and allow a short world transfer without transmitting any media.
-        assistant.onHide();photoAlbums.lockIfPrivate(this);youtube.close();tiktok.leave(this);music.close();maps.suspend();snap.leave(this);videoPlayer.pause();focused=lowering=false;shutter=0;frame=null;endWebcam();google.close();if(page.equals("Camera"))CameraUI.leave(this);
+        assistant.onHide();photoAlbums.lockIfPrivate(this);youtube.close();tiktok.leave(this);music.close();maps.suspend();snap.leave(this);videoPlayer.pause();focused=lowering=false;shutter=0;frame=null;clearCaptureDetails();endWebcam();google.close();if(page.equals("Camera"))CameraUI.leave(this);
         net.presence(false,caseRgb);
         if(net.mic)net.mic(false);
         if(net.camera)net.camera(false);
-        if(net.recording)net.cancelNote();
+        if(net.notePending())net.cancelNote();
         if(net.outgoing||net.incoming||(net.active&&elapsedNanos>60_000_000_000L))net.hangup();
     }
     void tick(double dt,boolean focus){
-        now=System.currentTimeMillis();focused=focus;sideChat.sync(this,focus);imports.tick(this);community.tick(this);drafts.sync(this);if(!focus||alarm||net.incoming)photoShare.reset();if(!focus||alarm||net.incoming)photoAlbums.lockIfPrivate(this);photoAlbums.tick(this);assistant.tick();snap.tick(this,focus);if(page.equals("Music")&&(!focus||alarm||net.incoming))music.pause();if(page.equals("Video")&&(!focus||alarm||net.incoming))videoPlayer.pause();
+        now=System.currentTimeMillis();focused=focus;sideChat.sync(this,focus);imports.tick(this);community.tick(this);drafts.sync(this);if(!focus||alarm||net.incoming)photoShare.reset();if(!focus||alarm||net.incoming)photoAlbums.lockIfPrivate(this);photoAlbums.tick(this);assistant.tick();snap.tick(this,focus);if(!focus&&!lowering||alarm||net.incoming){
+            if(page.equals("Music"))music.pause();
+            if(page.equals("Video"))videoPlayer.pause();
+            if(page.equals("Keybinds")&&keybinds.listening())keybinds.leave(this);
+        }
         if(recorder.withMic()&&(!focus||calling()||net.recording||net.mic||tools.recording()))recorder.stop();
         shell.tick(this,focus);tools.tick(this,focus);center.tick(this);drop.tick(this);circle.tick(this,focus);
         VideoRecorder.Result recorded=recorder.poll();
@@ -243,8 +261,11 @@ final class Phone extends Display implements AutoCloseable {
         if(timerEnd!=0&&now>=timerEnd){alarm=true;timerEnd=0;}
         if(shutter!=0&&now>=shutter){shutter=0;if(page.equals("Camera")&&(focus||lowering))snap();}
         if((alarm||net.incoming&&!quiet())&&now-lastRing>1750){lastRing=now;ping(4+(alarm?ring:ContactStyle.ring(this,net.caller)));}
-        if((!focus||net.incoming||alarm)&&net.recording)net.cancelNote();
-        if(page.equals("Call")&&!calling()&&now-transition>550)back();
+        if((!focus||net.incoming||alarm)&&net.notePending())net.cancelNote();
+        if(page.equals("Call")&&!calling()){
+            if(endedAt==0)endedAt=now;
+            if(now-endedAt>700)back();
+        }else endedAt=0;
         if(net.outgoing&&!outbound){noteUntil=0;open("Call");}
         outbound=net.outgoing;
         var reconnect=net.reconnectOffer();
@@ -261,14 +282,14 @@ final class Phone extends Display implements AutoCloseable {
                 case "message" -> {
                     if(!net.online||!net.contacts.contains(a)||net.blocked.contains(a))break;
                     if(sideChat.received(this,a))break;
-                    if(focus&&page.equals("Thread")&&peer.equals(a)){net.read(a);scroll=0;}
+                    if(focus&&page.equals("Thread")&&peer.equals(a)){if(scroll>0)newBelow=true;}
                     else if(!quiet()&&!a.equals(net.me)){notify(a,d,"Thread");ping(2);}
                 }
                 case "snap" -> {if(!quiet()){notify(a,"New Snap",installed("Snap")?"Snap":"App Store");ping(2);}}
                 case "request" -> {if(!quiet()){notify(a,d,"Contacts");ping(2);}}
                 case "status" -> {
-                    if(d.equals("Unknown contact"))notify("","Unknown here. Pair in Wi-Fi.","Wi-Fi");
-                    else if(d.equals("Request sent if available"))notify("","Local relay only. Pair hosts in Wi-Fi.","Wi-Fi");
+                    if(d.equals("Unknown contact"))notify("","Check the number in Contacts.","Wi-Fi");
+                    else if(d.equals("Request sent if available"))notify("","Request sent if the number is available.","Wi-Fi");
                     else if(!d.equals("Connected")||!calling())notify(a,d,"");
                 }
                 case "rejectedInvite" -> {
@@ -282,7 +303,7 @@ final class Phone extends Display implements AutoCloseable {
                     if(!net.online||!net.contacts.contains(a)||net.blocked.contains(a))break;
                     if(d.startsWith("ARCADE:"))arcade.receive(this,a,d.substring(7));
                     else if(d.startsWith("GC:"))center.receive(this,a,d.substring(3));
-                    else if(d.startsWith("C19:"))circle.receive(this,a,d.substring(4));
+                    else if(d.startsWith("C19:")){if(net.mediaReady(a))circle.receive(this,a,d.substring(4));}
                     else if(d.startsWith("INVITE:")){
                         String[] parts=d.split(":",3);
                         if(parts.length==3&&titles.contains(parts[1])&&parts[2].matches("[a-z0-9]{1,13}")&&net.online&&net.present.contains(a)){
@@ -323,6 +344,7 @@ final class Phone extends Display implements AutoCloseable {
         games.checkPeers(net.online,net.present,net.accountEpoch);
         if(games.expireInvites(now,net::game))info("Game invite expired");
         arcade.service(this,dt);sideChat.sync(this,focus);
+        tools.reminders(this);
     }
     void clearInvitation(boolean decline){
         if(decline&&!match.isEmpty()&&net.online&&net.present.contains(challenger))
@@ -341,18 +363,48 @@ final class Phone extends Display implements AutoCloseable {
     }
     void remember(){
         if(!page.equals(paintedPage))return;
+        // Never retain a private notification, interrupted screen, call history or remote video
+        // as a screenshot in the app switcher. A later clean render may be remembered normally.
+        if(shell.paintedVideo||paintedAlarm||paintedBanner||paintedCall.startsWith("ring:")||
+                page.equals("Phone")||page.equals("FaceTime")){recent.remove(page);return;}
         if(page.equals("Arcade")&&arcade.round!=null&&(arcade.round.privateRound()||arcade.minimized)){
             recent.remove(page);return;
         }
-        if((Arrays.asList(APPS).contains(page)||Arrays.asList(DOCK).contains(page))&&!page.equals("Camera")&&!Set.of("Library","Snap","YouTube","TikTok","Google","Assistant","AirDrop","Find My","Circle","Wallet","Voice Memos","Calendar","Files","Game Center","Thread","Messages","Contacts","Health","Shortcuts","Widgets").contains(page)){
+        if((Arrays.asList(APPS).contains(page)||Arrays.asList(DOCK).contains(page))&&!page.equals("Camera")&&!Set.of("Library","Snap","YouTube","TikTok","Google","Assistant","AirDrop","Find My","Circle","Wallet","Voice Memos","Calendar","Files","Game Center","Thread","Messages","Contacts","Health","Shortcuts","Widgets","Keybinds").contains(page)){
             recent.remove(page);recent.putFirst(page,resized(wide()?landscape:portrait,wide()?224:126,wide()?126:224));
             if(recent.size()>10)recent.pollLastEntry();
         }
     }
     private BufferedImage cloudAttachment;
     private long attachmentAccount;
+    private long endedAt;
+    private String coveredMedia="";
+    private static boolean mediaPage(String route){
+        return switch(route){case "Google","YouTube","TikTok","Video"->true;default->false;};
+    }
+    private void leaveMedia(String current,String next){
+        switch(current){
+            case "YouTube" -> youtube.close();
+            case "TikTok" -> tiktok.leave(this);
+            case "Video" -> videoPlayer.close();
+            case "Google" -> {if(next.equals("Lock"))google.lockDuringVerification();else google.close();}
+        }
+    }
+    private void mediaTransition(String next){
+        // Temporary controls do not end playback sessions. Any unrelated route still performs full cleanup.
+        if(next.equals("Control Center")||next.equals("Recent")){
+            if(mediaPage(page)){coveredMedia=page;if(page.equals("Video"))videoPlayer.pause();}
+            return;
+        }
+        if(!coveredMedia.isEmpty()){
+            if(!next.equals(coveredMedia))leaveMedia(coveredMedia,next);
+            coveredMedia="";
+        }
+        if(mediaPage(page))leaveMedia(page,next);
+    }
     void go(String name){
         displayedProof="";proofAfter=0;
+        if(name.equals("Network"))name="Wi-Fi";
         if(net.cloudMode&&name.equals("New Contact"))name="Keypad";
         if(name.equals(page))return;
         sideChat.close(this);
@@ -362,6 +414,8 @@ final class Phone extends Display implements AutoCloseable {
         if(page.equals("Attach"))cloudAttachment=null;
         if(page.equals("Photo"))PhotoEditor.leave(this);
         shell.leave(this,name);tools.leave(this,name);center.leave(this,name);circle.leave(this,name);
+        if(page.equals("Keybinds"))keybinds.leave(this);
+        if(page.equals("Contact"))contactNames.cancel(this);
         if(page.equals("Wi-Fi"))networkUI.exit();
         alerts.leave(this,name);
         photoShare.leaving(page,name);
@@ -371,14 +425,11 @@ final class Phone extends Display implements AutoCloseable {
         photoAlbums.leaving(this,name);
         assistant.leave(this,name);
         if(page.equals("Snap"))snap.leave(this);
-        if(page.equals("YouTube"))youtube.close();
-        if(page.equals("TikTok"))tiktok.leave(this);
+        mediaTransition(name);
         if(page.equals("Music"))music.close();
-        if(page.equals("Video"))videoPlayer.close();
-        if(page.equals("Google"))google.close();
         if(!webcamCall.isEmpty()&&!(page.equals("Webcam")&&name.equals("Call")&&video()))endWebcam();
-        if(net.recording)net.cancelNote();
-        if(page.equals("Camera")){shutter=0;zoom=1;filter=0;frame=null;CameraUI.leave(this);}
+        if(net.notePending())net.cancelNote();
+        if(page.equals("Camera")){shutter=0;zoom=1;filter=0;frame=null;clearCaptureDetails();CameraUI.leave(this);}
         motion.begin(this,name,reverse);
         remember();
         sharePosition=false;page=name;input="";scroll=limit=0;select=false;transition=System.currentTimeMillis();dragging=false;ready=false;
@@ -388,7 +439,7 @@ final class Phone extends Display implements AutoCloseable {
             games.friend=games.current instanceof Games.Versus v&&v.remote()?v.peer:"";
         }
         if(page.equals("Arcade"))arcade.resume(this);
-        if(page.equals("Thread")){input="chat."+peer;net.read(peer);}
+        if(page.equals("Thread")){input="chat."+peer;newBelow=false;lastBubble=null;}
         if(page.equals("Search"))input="search";
         if(AssistantUI.family(page))assistant.enter(this,page);
         if(page.equals("Google"))input="google.query";
@@ -405,11 +456,12 @@ final class Phone extends Display implements AutoCloseable {
         if(shell.guarded(this)&&!name.equals("Passcode")){shell.unlock(this);return;}
         if(!page.equals(name)){
             if(stack.size()>=24)stack.removeLast();
-            stack.push(new Route(page,peer));peer=address;go(name);
+            stack.push(new Route(page,peer,page.equals("Edit Note")?notesUI.snapshot(this):null));peer=address;go(name);
         }else if(!peer.equals(address)){
-            if(net.recording)net.cancelNote();
+            if(page.equals("Contact"))contactNames.cancel(this);
+            if(net.notePending())net.cancelNote();
             peer=address;select=false;scroll=limit=0;ready=false;
-            if(name.equals("Thread")){input="chat."+peer;net.read(peer);}
+            if(name.equals("Thread")){input="chat."+peer;newBelow=false;lastBubble=null;}
         }
     }
     void back(){
@@ -418,21 +470,21 @@ final class Phone extends Display implements AutoCloseable {
         if(links.visible()){links.dismiss();ready=false;return;}
         if(page.equals("Arcade")&&arcade.back(this))return;
         if(shell.back(this)||tools.back(this)||center.back(this)||circle.back(this))return;
+        if(page.equals("Keybinds")&&keybinds.back(this))return;
+        if(page.equals("Contact")&&contactNames.cancel(this))return;
         if(page.equals("Wi-Fi")&&networkUI.back())return;
         if(page.equals("Call")&&CallUI.back(this))return;
         if(page.equals("Lock"))return;
         Route route=stack.pollFirst();
         if(route==null){home();return;}
         peer=route.peer();reverse=true;try{go(route.name());}finally{reverse=false;}
+        if(route.note()!=null&&page.equals("Edit Note"))notesUI.restore(this,route.note());
     }
     void home(){if(shell.guarded(this)){shell.unlock(this);return;}stack.clear();go("Home");}
     void lock(){stack.clear();go("Lock");shell.arm(this);}
     void thread(String name){openAs("Thread",name);}
     void wake(){wake=System.currentTimeMillis();}
     String get(String key){return inputs.getOrDefault(key,"");}
-    void clearTokenOnEdit(){
-        if(input.equals("host")||input.equals("port")||input.equals("pin"))inputs.remove("token");
-    }
     void type(String add){
         if(sideChat.active()&&!sideChat.valid(this)){sideChat.close(this);return;}
         if(links.visible())return;
@@ -441,11 +493,10 @@ final class Phone extends Display implements AutoCloseable {
         if(page.equals("Google")&&input.equals("google.web")){google.text(add);return;}
         if(page.equals("YouTube")&&input.equals("youtube.web")){youtube.text(add);return;}
         if(page.equals("TikTok")&&input.equals(TikTokUI.WEB)){tiktok.text(add);return;}
-        clearTokenOnEdit();
         if(input.equals("digits"))add=add.replaceAll("[^0-9]","");
         String value=(select?"":get(input))+add.replaceAll("\\p{Cntrl}","");
         select=false;
-        int max=input.equals(TikTokUI.QUERY)?2048:input.startsWith("party.")?80:input.equals("assistant.query")?700:input.equals("assistant.port")?5:input.equals("notes.title")?80:input.equals("notes.body")?1200:input.startsWith("chat.")?480:input.equals("digits")?7:input.equals("username")||input.equals("guest")?16:input.equals("port")?5:180;
+        int max=input.equals(TikTokUI.QUERY)?2048:input.startsWith("party.")?80:input.equals("assistant.query")?700:input.equals("assistant.port")?5:input.equals(NotesUI.TITLE)?NotesUI.MAX_TITLE:input.equals(NotesUI.BODY)?NotesUI.MAX_BODY:input.startsWith("chat.")?480:input.equals("digits")?7:input.equals("username")?16:180;
         if(value.length()>max)value=value.substring(0,Character.isHighSurrogate(value.charAt(max-1))?max-1:max);
         inputs.put(input,value);if(input.startsWith("chat."))net.typing(input.substring(5));else if(input.equals("search")||input.equals("store.search")||input.equals("assistant.command"))scroll=0;
     }
@@ -488,7 +539,7 @@ final class Phone extends Display implements AutoCloseable {
         if(input.isEmpty())return;
         if(ctrl&&key==65)select=true;
         else if(ctrl&&key==86){if(input.equals("digits"))pasteNumber(paste);else type(paste);}
-        else if(key==259){clearTokenOnEdit();
+        else if(key==259){
             String v=get(input);
             inputs.put(input,select||v.isEmpty()?"":v.substring(0,EmojiArt.previous(v,v.length())));select=false;
         }else if(key==257){
@@ -502,8 +553,8 @@ final class Phone extends Display implements AutoCloseable {
                 case "Edit Note" -> notesUI.enter(this);
                 case "New Album" -> photoAlbums.create(this);
                 case "Hidden Gate","Hide Gate","Change Password" -> {if(input.equals("hidden.pass")&&(!photoAlbums.vault.configured()||page.equals("Change Password")))input="hidden.confirm";else photoAlbums.submit(this);}
-                case "Network" -> connect();
                 case "New Contact" -> request();
+                case "Contact" -> contactNames.save(this);
                 case "Keypad" -> callNumber(false);
                 default -> input="";
             }
@@ -528,7 +579,14 @@ final class Phone extends Display implements AutoCloseable {
         else if(page.equals("Lock")&&!net.incoming&&!alarm)home();
     }
     void drag(int x,int y){if(shell.drag(this,x,y))return;if(page.equals("Arcade")&&dragging&&!net.incoming&&!alarm)arcade.drag(this,x,y);if(game()&&dragging&&!net.incoming&&!alarm)games.drag(x,y);}
-    void release(int x,int y){if(shell.release(this,x,y))return;if(page.equals("TikTok")&&dragging&&!net.incoming&&!alarm)tiktok.release(x,y);if(page.equals("Arcade")&&dragging&&!net.incoming&&!alarm)arcade.release(this,x,y);if(dragging&&game()&&!net.incoming&&!alarm)games.release(x,y);dragging=false;}
+    void release(int x,int y){
+        if(shell.release(this,x,y))return;
+        if(dragging&&!net.incoming&&!alarm&&!links.visible()&&paintedAccount==net.accountEpoch){
+            if(page.equals("TikTok"))tiktok.release(x,y);
+            if(page.equals("YouTube"))youtube.surface.end(youtube.view,x,y-YouTubeUI.TOP,false);
+            if(page.equals("Google")&&google.webFocused())google.surface.end(google.view,x,y-138,false);
+        }
+        if(page.equals("Arcade")&&dragging&&!net.incoming&&!alarm)arcade.release(this,x,y);if(dragging&&game()&&!net.incoming&&!alarm)games.release(x,y);dragging=false;}
     void scroll(double n){if(links.visible())return;if(sideChat.active()){sideChat.scroll(n);return;}if(page.equals("Home")&&!net.incoming&&!alarm){int pages=Math.max(1,((int)shell.apps(this).size()+19)/20);if(n!=0)homePage=Math.clamp(homePage+(n<0?1:-1),0,pages-1);return;}if(page.equals("TikTok")&&!net.incoming&&!alarm){tiktok.scroll(n);return;}if(page.equals("YouTube")&&!net.incoming&&!alarm){youtube.scroll(n);return;}if(page.equals("Google")&&!net.incoming&&!alarm){google.scroll(n);return;}scroll=Math.clamp(scroll+(int)(n*(page.equals("Thread")?42:-42)),0,limit);}
     BufferedImage wall(){String name=album.get("wall",WALLS[0]);return name.equals("Custom")?(album.custom==null?art(WALLS[0]):album.custom):art(name);}
     static final DateTimeFormatter DAYTIME=DateTimeFormatter.ofPattern("HH:mm",Locale.ENGLISH);
@@ -537,11 +595,19 @@ final class Phone extends Display implements AutoCloseable {
     static String duration(long t){long s=Math.max(t,0)/1000;return "%02d:%02d".formatted(s/60,s%60);}
     int unread(String p){return (int)net.messages(p).stream().filter(m->m.from().equals(p)&&!m.read()).count();}
     int unread(){return net.contacts.stream().mapToInt(this::unread).sum();}
-    private String overlayCall(){return net.incoming?"ring:"+net.callId+":"+net.caller:"";}
+    private String overlayCall(){
+        if(net.incoming)return "ring:"+net.callId+":"+net.caller+":"+net.video;
+        // A painted control belongs to its call screen and phase, including non-media
+        // actions (Play, Message, People and preview). Reject an old room's hitset.
+        if(page.equals("Call"))return (net.active?"active:":net.outgoing?"outgoing:":"ended:")
+                +net.callId+":"+net.caller+":"+net.video;
+        return "";
+    }
     BufferedImage render(){return renderAt(System.currentTimeMillis());}
     BufferedImage renderAt(long timestamp){
+        if((net.incoming||alarm)&&PhotoAlbums.privatePage(page))photoAlbums.lockIfPrivate(this);
         drafts.sync(this);
-        paintedPage=page;paintedCall=overlayCall();paintedAlarm=alarm;paintedAccount=net.accountEpoch;
+        paintedPage=page;paintedCall=overlayCall();paintedAlarm=alarm;paintedBanner=false;paintedAccount=net.accountEpoch;
         now=timestamp;boolean wide=wide();
         if(wide&&landscape==null){landscape=canvas(640*density,360*density);side=canvas(680*density,396*density);}
         if(!wide&&density>=3){landscape=null;side=null;}
@@ -570,10 +636,10 @@ final class Phone extends Display implements AutoCloseable {
             case "Notification Center" -> alerts.center(this);
             case "Lock Screen" -> Alerts.customize(this);
             case "Settings" -> settings();
+            case "Keybinds" -> keybinds.draw(this);
             case "User Guide" -> userGuide.index(this);
             case "Guide article" -> userGuide.article(this);
             case "Wallpaper" -> wallpaper();
-            case "Network" -> network();
             case "Wi-Fi" -> networkUI.draw(this);
             case "Display" -> quality.draw(this);
             case "Keypad" -> keypad();
@@ -625,7 +691,7 @@ final class Phone extends Display implements AutoCloseable {
             int x=(w-340)/2,y=page.equals("Lock")?237:29;
             if(!net.incoming&&!alarm&&now<noteUntil&&!page.equals("Lock"))
                 y-=(int)(100*(1-Math.min(Motion.ease((now-noticeStart)/220.0),Motion.ease((noteUntil-now)/190.0))));
-            if(net.incoming||alarm){hits.clear();tint(0,0,w,h,0,BLACK,91);}
+            paintedBanner=true;if(net.incoming||alarm)maskInterrupt();
             notification(x,y);
         }
         int dim=(int)Math.max(0,200-(now-wake)*.69);
@@ -633,30 +699,44 @@ final class Phone extends Display implements AutoCloseable {
         g.dispose();
         return handset.present(this,screen,wide);
     }
+    /** A RING may arrive during drawing, after the entry-time vault lock check.
+     * Never composite a translucent alert over already painted private pixels. */
+    void maskInterrupt(){
+        hits.clear();
+        if(PhotoAlbums.privatePage(paintedPage))rect(0,0,w,h,0,BLACK);
+        else tint(0,0,w,h,0,BLACK,91);
+    }
     void status(int c){handset.status(this,c);}
     boolean banner(){return net.incoming||alarm||!shell.guarded(this)&&now<noteUntil;}
     BufferedImage hud(){
         drafts.sync(this);
         start(alert,true,density);g.setComposite(AlphaComposite.Clear);g.fillRect(0,0,w,h);g.setComposite(AlphaComposite.SrcOver);
-        int size=hits.size();if(net.incoming){
-            tint(10,3,340,64,18,WHITE,245);person(shell.guarded(this)?"Phone":net.caller,42,35,21);
-            text(fit(shell.guarded(this)?"Incoming call":displayPeer(net.caller),251,-16),75,22,-16,BLACK);
-            text(fit((net.video?"FaceTime":"Phone")+"  ·  "+hudHint,259,13),75,46,13,0x474853);
-        }else if(banner())notification(10,3);else {tint(66,6,228,57,24,BLACK,225);mid((net.mic?"Mic on  ·  ":"Mic off  ·  ")+(net.active?duration(now-net.callSince):"Calling…"),180,34,-17,WHITE);}hits.subList(size,hits.size()).clear();g.dispose();return alert;
+        int size=hits.size();var incoming=Alerts.incoming(this);
+        if(incoming!=null){
+            tint(10,3,340,64,18,WHITE,245);Alerts.incomingAvatar(this,incoming,42,35,21);
+            text(fit(Alerts.incomingTitle(this,incoming),251,-16),75,22,-16,BLACK);
+            text(fit((incoming.video()?"FaceTime":"Phone")+"  -  "+hudHint,259,13),75,46,13,0x474853);
+        }else if(banner())notification(10,3);
+        else if(net.active||net.outgoing){
+            tint(66,6,228,57,24,BLACK,225);
+            mid((net.mic?"Mic on  -  ":"Mic off  -  ")+(net.active?duration(now-net.callSince):"Calling."),180,34,-17,WHITE);
+        }
+        hits.subList(size,hits.size()).clear();g.dispose();return alert;
     }
     void notification(int x,int y){
-        boolean inc=net.incoming;
-        String a=inc?(shell.guarded(this)?"Pocket":net.caller):alarm?"Timer":now>=noteUntil?"Messages":sender.isEmpty()?"Pocket":sender;
-        String b=inc?(net.video?"FaceTime Video":"Incoming call"):alarm?"Time’s up":now>=noteUntil?unread()+" unread messages":note;
+        var incoming=Alerts.incoming(this);boolean inc=incoming!=null;
+        String a=inc?Alerts.incomingTitle(this,incoming):alarm?"Timer":now>=noteUntil?"Messages":sender.isEmpty()?"Pocket":sender;
+        String b=inc?(incoming.video()?"FaceTime Video":"Voice call"):alarm?"Time’s up":now>=noteUntil?unread()+" unread messages":note;
         if(!inc&&!alarm&&now<noteUntil&&Alerts.social(this)){a=Alerts.sender(this,a);b=Alerts.preview(this,b);}
         tint(x,y,340,64,19,0x16181f,239);
-        if(inc)person(a,x+34,y+32,21);else icon(alarm?"Clock":target.equals("Contacts")?"Contacts":"Messages",x+34,y+32,39);
-        text(fit(displayPeer(a),inc?151:240,-16),x+64,y+21,-16,WHITE);text(fit(b,inc?151:alarm?149:258,14),x+64,y+43,14,0xdadce3);
+        if(inc)Alerts.incomingAvatar(this,incoming,x+34,y+32,21);else icon(alarm?"Clock":target.equals("Contacts")?"Contacts":"Messages",x+34,y+32,39);
+        boolean named=!inc&&!alarm&&!sender.isEmpty()&&!album.yes("alerts.anonymous")&&Alerts.current(this);
+        text(fit(named?displayPeer(a):a,inc?151:240,-16),x+64,y+21,-16,WHITE);text(fit(b,inc?151:alarm?149:258,14),x+64,y+43,14,0xdadce3);
         if(inc){
             dot(x+243,y+32,21,RED);CallUI.glyph(g,"end",x+243,y+32,WHITE);
-            hit(x+218,y+7,50,50,()->net.answer(false));
-            dot(x+301,y+32,21,GREEN);CallUI.glyph(g,net.video?"video":"answer",x+301,y+32,WHITE);
-            hit(x+275,y+7,53,50,()->{net.answer(true);open("Call");});
+            hit(x+218,y+7,50,50,()->Alerts.answer(this,incoming,false));
+            dot(x+301,y+32,21,GREEN);CallUI.glyph(g,incoming.video()?"video":"answer",x+301,y+32,WHITE);
+            hit(x+275,y+7,53,50,()->Alerts.answer(this,incoming,true));
         }else if(alarm)button("Stop",x+247,y+12,79,40,RED,()->alarm=false);
         else hit(x,y,340,64,()->{
             if(Alerts.social(this)&&!Alerts.current(this)){noteUntil=0;return;}
@@ -728,9 +808,12 @@ final class Phone extends Display implements AutoCloseable {
         text("‹ Back",15,54,-16,accent);mid(s,180,54,-19,ink);hit(0,29,82,54,this::back);
     }
     void row(int y,String name,String value,Runnable action){
+        row(y,name,value,0,h,action);
+    }
+    private void row(int y,String name,String value,int top,int bottom,Runnable action){
         rect(15,y,330,46,13,tile);text(name,31,y+23,16,ink);
         right(fit(value,Math.max(40,257-width(name,16)),15),312,y+23,15,sub);
-        right("›",332,y+22,-22,sub);hit(15,y,330,46,action);
+        right("›",332,y+22,-22,sub);AppPanel.tap(this,15,y,330,46,top,bottom,action);
     }
     void toggle(int y,String name,String key){
         boolean b=album.yes(key);rect(15,y,330,46,13,tile);text(name,31,y+23,16,ink);
@@ -739,9 +822,18 @@ final class Phone extends Display implements AutoCloseable {
     void field(String key,String hint,int x,int y,int wi){
         boolean active=key.equals(input);
         rect(x,y,wi,42,13,active?BLUE:line);rect(x+2,y+2,wi-4,38,11,tile);
-        String v=get(key);if(key.equals("token")||key.startsWith("hidden."))v="•".repeat(v.length());
+        String v=get(key);if(key.startsWith("hidden."))v="•".repeat(v.length());
         if(active&&select&&!v.isEmpty())tint(x+10,y+7,wi-20,28,2,BLUE,65);
-        while(width(v,16)>wi-36&&v.length()>0)v=v.substring(EmojiArt.next(v,0));
+        if(width(v,16)>wi-36){
+            // Only measure the short, visible tail. Never split an emoji or a block tag.
+            int i=v.length();
+            while(i>0){
+                int prev=EmojiArt.previous(v,i);
+                if(width(v.substring(prev),16)>wi-36)break;
+                i=prev;
+            }
+            v=v.substring(i);
+        }
         boolean empty=v.isEmpty();text(empty?hint:v,x+14,y+21,16,empty?sub:ink);
         if(active&&now%1050<620)rect(x+14+width(v,16),y+10,2,22,0,BLUE);
         hit(x,y,wi,42,()->{input=key;select=false;});
@@ -763,35 +855,6 @@ final class Phone extends Display implements AutoCloseable {
         row(495,"Load wallpaper.png","",()->{album.reload();if(album.custom!=null)album.set("wall","Custom");else info("Place wallpaper.png in the phone folder");});
         row(546,"Open phone folder","",openFolder);
     }
-    void network(){
-        title("Phone network");
-        text("Connect as "+net.me,19,103,-19,ink);
-        text("Use the same relay as your friends.",19,132,15,sub);
-        text("Relay host and port",20,171,14,sub);
-        field("host","Host name",16,190,236);field("port","Port",258,190,86);
-        text("Personal token  ·  kept in memory",20,263,14,sub);
-        field("token","Paste with Ctrl + V",16,281,328);
-        text("Optional SHA-256 certificate fingerprint",20,353,14,sub);
-        field("pin","Use system trust by default",16,372,328);
-        String state=net.status;
-        int cut=Math.min(41,state.length());
-        mid(state.substring(0,cut),180,448,-14,net.online?GREEN:sub);
-        if(cut<state.length())mid(fit(state.substring(cut),315,14),180,470,14,sub);
-        button("Connect",21,502,152,43,BLUE,this::connect);
-        button("Disconnect",186,502,152,43,0x747480,()->{networkUI.disconnect(this);inputs.remove("token");});
-        trustedWarning(568);
-        mid("Remote connections require TLS.",180,603,13,sub);
-    }
-    void connect(){
-        try{
-            int port=Integer.parseInt(get("port"));
-            if(port<1||port>65535)throw new NumberFormatException();
-            for(String k:List.of("host","port","pin"))album.set(k,get(k).strip());
-            String token=get("token");networkUI.disconnect(this);
-            inputs.remove("token");
-            input="";net.connect(get("host"),port,token,get("pin"));drafts.sync(this);
-        }catch(NumberFormatException e){info("Enter a port from 1 to 65535");}
-    }
     void clockApp(){
         Everyday.clock(this,stopPast+(stopStart==0?0:now-stopStart),timerEnd,
             ()->{stopStart=stopPast=0;},
@@ -808,8 +871,9 @@ final class Phone extends Display implements AutoCloseable {
     void saveShot(){
         requestPhoto=false;now=System.currentTimeMillis();
         if(frame==null){info("Camera not ready");return;}
+        PhotoDetails details=captureDetails(frame);
         BufferedImage result=CameraUI.shot(this);if(result==null)return;
-        photoShare.capture(this,result);flash=now+115;ping(3);
+        photoShare.capture(this,result,details);flash=now+115;ping(3);
     }
     void sharing(){
         rect(15,81,330,42,12,tile);
@@ -827,14 +891,14 @@ final class Phone extends Display implements AutoCloseable {
     }
     void gallery(){
         boolean attach=page.equals("Attach");
-        title(attach?"Choose a photo":"Library");
+        title(attach?"Choose a photo":"");
         if(attach&&net.cloudMode){
             if(cloudAttachment!=null&&attachmentAccount!=net.accountEpoch)cloudAttachment=null;
             if(cloudAttachment!=null){
                 BufferedImage pic=cloudAttachment;
                 double scale=Math.min(312d/pic.getWidth(),330d/pic.getHeight());
                 int w=Math.max(1,(int)(pic.getWidth()*scale)),h=Math.max(1,(int)(pic.getHeight()*scale));
-                mid("Send to "+displayPeer(peer)+"?",180,105,-20,ink);
+                mid(fit("Send to "+displayPeer(peer)+"?",312,-20),180,105,-20,ink);
                 g.drawImage(pic,180-w/2,303-h/2,w,h,null);
                 mid("End-to-end encrypted when sent",180,496,15,sub);
                 mid("No coordinates attached",180,518,14,sub);
@@ -850,19 +914,20 @@ final class Phone extends Display implements AutoCloseable {
         }else if(attach)sharing();
         int columns=attach?4:Math.clamp(number("gallery.columns",3),3,5);
         if(!attach){
-            button("Videos",92,69,82,17,BLUE,()->open("Videos"));
-            button("Albums",182,69,82,17,BLUE,()->open("Albums"));
+            mid("Library",180,45,-19,ink);
+            button("Videos",85,65,91,34,BLUE,()->open("Videos"));
+            button("Albums",183,65,92,34,BLUE,()->open("Albums"));
             for(int n=3;n<=5;n++){
                 int cx=267+(n-3)*33,col=n;
-                dot(cx,54,15,columns==n?BLUE:line);
-                mid(""+n,cx,54,-14,columns==n?WHITE:ink);
-                hit(cx-16,34,32,40,()->{scroll=0;album.set("gallery.columns",col);});
+                dot(cx,46,15,columns==n?BLUE:line);
+                mid(""+n,cx,46,-14,columns==n?WHITE:ink);
+                hit(cx-16,29,32,34,()->{scroll=0;album.set("gallery.columns",col);});
             }
         }
         if(album.pics.isEmpty()){
             mid("No photos yet",180,265,-22,ink);button("Open camera",94,311,172,42,BLUE,()->open("Camera"));
         }
-        int top=attach?132:87,step=344/columns,size=step-4;
+        int top=attach?132:106,step=344/columns,size=step-4;
         Shape before=g.getClip();g.clipRect(0,top,360,614-top);
         int i=0;
         for(BufferedImage b:album.pics){
@@ -878,19 +943,19 @@ final class Phone extends Display implements AutoCloseable {
     }
     void videos(){
         title("Videos");
-        button("Open folder",205,69,143,17,BLUE,openVideos);
+        button("Open folder",205,66,143,34,BLUE,openVideos);
         var files=recorder.clips();
         if(files.isEmpty()){
             mid("No videos yet",180,265,-22,ink);
             button("Open camera",94,311,172,42,BLUE,()->open("Camera"));
         }
-        int top=91,step=57;
+        int top=106,step=57;
         Shape before=g.getClip();g.clipRect(0,top,360,614-top);
         for(int n=0;n<files.size();n++){
             Path file=files.get(n);int y=top+n*step-scroll;
             if(y+46<top||y>=614)continue;
             String name=file.getFileName().toString();
-            row(y,"Video "+(n+1),name.startsWith("Pocket-")?name.substring(7,Math.min(name.length(),22)):fit(name,150,15),()->{open("Video");videoPlayer.open(file);});
+            row(y,"Video "+(n+1),name.startsWith("Pocket-")?name.substring(7,Math.min(name.length(),22)):fit(name,150,15),top,614,()->{open("Video");videoPlayer.open(file);});
         }
         g.setClip(before);limit=Math.max(0,files.size()*step-(614-top));scroll=Math.min(limit,scroll);
     }
@@ -910,11 +975,11 @@ final class Phone extends Display implements AutoCloseable {
         title("New Contact");text("Minecraft username",20,133,-19,ink);
         field("username","Username",17,163,326);button("Send request",17,232,326,45,BLUE,this::request);
         trustedWarning(291);
-        mid("Usernames only work on the same relay.",180,338,14,sub);
+        mid("You can also use their Pocket number.",180,338,14,sub);
         if(!net.online)row(361,"Wi-Fi & calling","Set up",()->open("Wi-Fi"));
         else row(361,"Add by Pocket number","Keypad",()->open("Keypad"));
-        row(417,"Pair phones","Wi-Fi",()->open("Wi-Fi"));
-        mid("Hosting separately? Exchange a code first.",180,497,14,sub);
+        row(417,"Wi-Fi & calling","Open",()->open("Wi-Fi"));
+        mid("Check the number with your friend.",180,497,14,sub);
     }
     void dial(String name,boolean video){
         if(calling()){open("Call");return;}
@@ -923,6 +988,10 @@ final class Phone extends Display implements AutoCloseable {
     }
     // Keep the server ID for contact lookups, storage, blocking and routing.
     String displayPeer(String id){
+        String saved=ContactNames.label(this,id);
+        return saved.isEmpty()?originalPeer(id):saved;
+    }
+    String originalPeer(String id){
         if(id==null)return "";
         if(net.cloudMode&&id.length()==8&&(id.charAt(0)=='P'||id.charAt(0)=='N')){
             for(int i=1;i<8;i++)if(id.charAt(i)<'0'||id.charAt(i)>'9')return id;
@@ -971,11 +1040,11 @@ final class Phone extends Display implements AutoCloseable {
             mid("My number   "+formatNumber(net.number)+"    Copy",180,89,-15,accent);
             hit(55,73,250,32,this::copyNumber);
         }
-        mid(net.cloudMode?"Your friend must approve the request.":"Separate hosts? Pair first in Wi-Fi.",180,116,13,sub);
+        mid(net.cloudMode?"Your friend must approve the request.":"Only add people you know.",180,116,13,sub);
         mid(digits.isEmpty()?"Enter number":formatNumber(digits),180,150,digits.isEmpty()?25:35,digits.isEmpty()?sub:ink);
         if(!name.isEmpty()){
-            String label=net.cloudMode?"View contact":name;
-            mid(label+"  ·  "+(net.present.contains(name)?"Online":"Offline"),180,187,-15,accent);
+            String label=net.cloudMode&&ContactNames.label(this,name).isEmpty()?"View contact":displayPeer(name);
+            mid(fit(label,196,-15)+"  ·  "+(net.present.contains(name)?"Online":"Offline"),180,187,-15,accent);
             hit(36,169,288,36,()->{if(net.contacts.contains(name))openAs("Contact",name);});
         }else if(digits.length()==7&&!digits.equals(net.number)&&net.online){
             mid("Send contact request",180,186,-16,accent);
@@ -1002,20 +1071,12 @@ final class Phone extends Display implements AutoCloseable {
         hit(98,515,72,72,()->callNumber(false));hit(190,515,72,72,()->callNumber(true));
         mid("Audio",134,600,-13,sub);mid("Video",226,600,-13,sub);
     }
-    void privateFeature(String feature){
-        mid(fit(feature,315,-21),180,189,-21,ink);
-        mid("This feature needs a private relay.",180,238,16,sub);
-        mid("Both phones must use the same relay",180,265,14,sub);
-        mid("or paired private hosts.",180,285,14,sub);
-        button("Wi-Fi settings",37,335,286,44,BLUE,()->open("Wi-Fi"));
-        button("Cloud messages",37,390,286,44,0x667486,()->open("Messages"));
-    }
     void contacts(){
         title(page);
         if(net.cloudMode&&page.equals("Invite")){
             mid("Pocket Cloud",180,220,-19,ink);
-            mid("Group calls need a private relay.",180,263,15,sub);
-            mid("You can call one friend on Cloud.",180,285,15,sub);
+            mid("Cloud calls are one-to-one.",180,263,15,sub);
+            mid("Choose a friend from Contacts.",180,285,15,sub);
             button("Open Contacts",37,335,286,44,BLUE,()->open("Contacts"));
             button("Wi-Fi settings",37,390,286,44,0x667486,()->open("Wi-Fi"));
             return;
@@ -1035,12 +1096,25 @@ final class Phone extends Display implements AutoCloseable {
         else if(isPhone){row(start,"Keypad",formatNumber(net.number),()->open("Keypad"));start+=55;}
         if(isChat&&!match.isEmpty()){row(start,"Game invite",displayPeer(challenger),()->open("Invitation"));start+=55;}
         if(isChat&&arcade.pending(this)){row(start,"Arcade invite",displayPeer(arcade.inviter),()->open("Arcade"));start+=55;}
-        int y=start-scroll;
-        if(isContacts)for(String p:net.requests){
-            if(y>=start&&y<=512){
+        List<String> requests=isContacts?List.copyOf(net.requests):List.of();
+        List<Comms.Call> history=isPhone?net.recent.stream().filter(c->c.video()==page.equals("FaceTime")).toList():List.of();
+        List<String> list=new ArrayList<>(isBlocked?net.blocked:net.contacts);
+        if(isContacts){
+            Map<String,String> sortNames=new HashMap<>();
+            for(String id:list)sortNames.put(id,displayPeer(id));
+            list.sort(Comparator.comparing(sortNames::get,String.CASE_INSENSITIVE_ORDER));
+        }
+        if(isChat)list.sort(Comparator.comparingLong((String p)->{var m=net.messages(p);return m.isEmpty()?0:m.getLast().time();}).reversed());
+        int bottom=606,total=95*requests.size()+58*(history.size()+list.size());
+        limit=Math.max(0,total-(bottom-start));scroll=Math.clamp(scroll,0,limit);
+        Rectangle viewport=new Rectangle(0,start,360,bottom-start);
+        Shape previousClip=g.getClip();g.clip(viewport);
+        int firstHit=hits.size(),y=start-scroll;
+        for(String p:requests){
+            if(y+89>start&&y<bottom){
                 rect(14,y,332,89,12,tile);
                 if(net.cloudMode){
-                    text(fit(displayPeer(p),79,-15),22,y+26,-15,ink);
+                    text(fit(originalPeer(p),79,-15),22,y+26,-15,ink);
                     button("Block",104,y+8,64,36,RED,()->net.block(p,true));
                     button("Decline",172,y+8,78,36,0x667486,()->net.declineCloud(p));
                 }else{
@@ -1051,24 +1125,25 @@ final class Phone extends Display implements AutoCloseable {
                 trustedWarning(y+60);
             }y+=95;
         }
-        if(isPhone)for(Comms.Call c:net.recent){
-            if(c.video()!=page.equals("FaceTime"))continue;
-            if(y>=start&&y<=553){
+        for(Comms.Call c:history){
+            if(y+52>start&&y<bottom){
                 rect(14,y,332,52,12,tile);person(c.peer(),44,y+26,19);
-                text(displayPeer(c.peer()),76,y+17,-15,ink);text(fit(c.state(),171,13),76,y+36,13,sub);
-                right(Instant.ofEpochMilli(c.time()).atZone(ZoneId.systemDefault()).format(timeStyle()),328,y+26,14,sub);
+                String time=Instant.ofEpochMilli(c.time()).atZone(ZoneId.systemDefault()).format(timeStyle());
+                int room=328-width(time,14)-12-76;
+                boolean missed=c.state().equals("Missed");
+                text(fit(displayPeer(c.peer()),room,-15),76,y+17,-15,missed?RED:ink);
+                text(fit(c.state(),room,13),76,y+36,13,missed?RED:sub);
+                right(time,328,y+26,14,sub);
                 hit(14,y,332,52,()->dial(c.peer(),c.video()));
             }y+=58;
         }
-        List<String> list=new ArrayList<>(isBlocked?net.blocked:net.contacts);
-        if(isChat)list.sort(Comparator.comparingLong((String p)->{var m=net.messages(p);return m.isEmpty()?0:m.getLast().time();}).reversed());
         for(String p:list){
-            if(y>=start&&y<=553){
+            if(y+52>start&&y<bottom){
                 rect(14,y,332,52,12,tile);person(p,44,y+26,19);
                 boolean available=net.online&&net.present.contains(p);
                 if(!isBlocked){dot(57,y+39,8,tile);dot(57,y+39,6,available?GREEN:0x8e8e93);}
                 String display=displayPeer(p);
-                text(display,76,y+17,-15,ink);
+                text(fit(display,222,-15),76,y+17,-15,ink);
                 var ms=net.messages(p);
                 String label=isBlocked?"Unblock":available?"Online":"Offline";
                 if((isPhone||isContacts)&&net.numbers.containsKey(p)){
@@ -1083,7 +1158,7 @@ final class Phone extends Display implements AutoCloseable {
                 text(fit(label,222,13),76,y+36,13,verify?accent:sub);
                 if(isChat&&unread(p)>0)dot(318,y+26,6,BLUE);else right("›",329,y+26,-19,sub);
                 hit(14,y,332,52,()->{
-                    if(verify){openAs("Safety code",p);return;}
+                    if(verify&&!isContacts){openAs("Safety code",p);return;}
                     switch(page){
                         case "Blocked" -> net.block(p,false);
                         case "Share" -> {
@@ -1098,17 +1173,27 @@ final class Phone extends Display implements AutoCloseable {
                 });
             }y+=58;
         }
-        if(y+scroll==start){
+        g.setClip(previousClip);
+        // The actual visible row fragment is tappable. The off-screen remainder cannot
+        // cover the header, keypad or home affordance.
+        for(int i=hits.size()-1;i>=firstHit;i--){
+            Hit old=hits.get(i);Rectangle clipped=old.box().intersection(viewport);
+            if(clipped.isEmpty())hits.remove(i);else hits.set(i,new Hit(clipped,old.action()));
+        }
+        if(total==0){
             mid(isBlocked?"Nobody blocked":"No contacts yet",180,270,-20,ink);
             if(!isBlocked)button("Add contact",100,316,160,42,BLUE,()->open("New Contact"));
         }
-        limit=Math.max(0,y+scroll-581);scroll=Math.min(limit,scroll);
+        if(limit>0){
+            int size=Math.max(16,(bottom-start)*(bottom-start)/total);
+            tint(352,start+(bottom-start-size)*scroll/limit,3,size,2,sub,120);
+        }
     }
     private String displayedProof="";
     private long proofAfter;
     private void safety(){
         title("Safety code");
-        mid(fit(displayPeer(peer),310,-20),180,116,-20,ink);
+        mid(fit(originalPeer(peer),310,-20),180,116,-20,ink);
         String code=net.safetyCode(peer);
         if(!displayedProof.equals(code)){
             displayedProof=code;proofAfter=System.nanoTime()+1_000_000_000L;
@@ -1143,7 +1228,8 @@ final class Phone extends Display implements AutoCloseable {
         button("Block contact",80,526,200,44,RED,()->{net.block(peer,true);home();open("Contacts");});
     }
     void contact(){
-        title("Contact");person(peer,180,146,47);mid(displayPeer(peer),180,220,-23,ink);
+        if(contactNames.editing()){contactNames.editor(this);return;}
+        contactNames.heading(this);
         boolean available=net.online&&net.present.contains(peer);
         if(net.cloudMode&&!net.safetyCode(peer).isEmpty()){
             mid(available?"Encrypted  ·  View safety code":"Compare safety code",180,251,-15,accent);
@@ -1172,7 +1258,7 @@ final class Phone extends Display implements AutoCloseable {
         }
         int y=152-scroll;
         for(String name:names){
-            if(y>=130&&y<=539)row(y,displayPeer(name),"Invite",()->{
+            if(y>=130&&y<=539)row(y,fit(displayPeer(name),192,16),"Invite",()->{
                 if(!net.online||!net.contacts.contains(name)||!net.present.contains(name)||net.blocked.contains(name)){
                     info("Friend offline");return;
                 }
@@ -1190,7 +1276,7 @@ final class Phone extends Display implements AutoCloseable {
         title(page.equals("Play")?"Play together":"Game invite");
         if(page.equals("Invitation")){
             if(match.isEmpty()){mid("No pending invitation",180,246,-17,ink);return;}
-            mid(displayPeer(challenger)+" invited you",180,176,-19,ink);icon(selectedGame,180,268,90);mid(selectedGame,180,345,-20,ink);
+            mid(fit(displayPeer(challenger),198,-19)+" invited you",180,176,-19,ink);icon(selectedGame,180,268,90);mid(selectedGame,180,345,-20,ink);
             String invitation=match,player=challenger;
             button("Join",47,420,125,42,BLUE,()->{
                 if(!invitation.equals(match)||!player.equals(challenger))return;
@@ -1204,7 +1290,7 @@ final class Phone extends Display implements AutoCloseable {
                 if(invitation.equals(match)&&player.equals(challenger)){clearInvitation(true);back();}
             });
         }else{
-            text("Play with "+displayPeer(peer),22,125,-18,ink);int y=164-scroll;limit=190;
+            text(fit("Play with "+displayPeer(peer),314,-18),22,125,-18,ink);int y=164-scroll;limit=190;
             for(String game:List.of("Chess","Checkers","Fence Wars","Shipwrecked","8 Block Pool","Stone Paper Scissors","Pixel Paddle","Flappy Cluck","Slime Trail")){
                 if(y>=132&&y<=493)row(y,game,"Open",()->{if(!net.present.contains(peer)){info("Player is offline");return;}
                     open(game);
@@ -1238,62 +1324,133 @@ final class Phone extends Display implements AutoCloseable {
         }
         right(duration((long)count*1000/16000),x+164,y+23,-13,color);
     }
+    private boolean newBelow;
+    private String lastBubble;
+    private List<String> wrapChat(String value,int pixels,int size){
+        List<String> lines=new ArrayList<>();
+        for(int from=0;from<value.length();){
+            int end=from,space=-1;
+            while(end<value.length()){
+                int next=EmojiArt.next(value,end);
+                if(next-from>40&&end>from)break;
+                if(Character.isWhitespace(value.charAt(end)))space=next;
+                end=next;
+            }
+            while(end>from&&width(value.substring(from,end),size)>pixels){
+                int prev=EmojiArt.previous(value,end);
+                if(prev<=from)break;
+                end=prev;
+            }
+            if(end<value.length()&&space>from){
+                int cut=value.lastIndexOf(' ',end-1);
+                if(cut>from)end=cut+1;
+            }
+            lines.add(value.substring(from,end));
+            from=end;
+        }
+        return lines;
+    }
+    private void composer(List<String> lines,int extra){
+        String key="chat."+peer;
+        if(extra==0){field(key,"Message",13,566,221);return;}
+        boolean active=key.equals(input);
+        rect(13,566-extra,221,42+extra,13,active?BLUE:line);
+        rect(15,568-extra,217,38+extra,11,tile);
+        int y=587-extra;
+        for(int i=Math.max(0,lines.size()-3);i<lines.size();i++,y+=20){
+            String part=lines.get(i);
+            if(active&&select)tint(23,y-10,201,20,2,BLUE,65);
+            text(part,27,y,16,ink);
+            if(active&&i==lines.size()-1&&now%1050<620)rect(27+width(part,16),y-11,2,22,0,BLUE);
+        }
+        hit(13,566-extra,221,42+extra,()->{input=key;select=false;});
+    }
     void chat(){
-        title("");mid(displayPeer(peer),167,49,-16,ink);mid(net.typingNow(peer)?"typing…":net.present.contains(peer)?"Online":"Offline",167,70,12,sub);
+        title("");mid(fit(displayPeer(peer),147,-16),167,49,-16,ink);mid(drafts.waiting(peer)?"Sending…":net.present.contains(peer)?"Online":"Offline",167,70,12,sub);
         hit(83,30,149,52,()->open("Contact"));
         icon("Phone",269,54,32);icon("FaceTime",321,54,32);hit(246,32,46,44,()->dial(peer,false));hit(298,32,46,44,()->dial(peer,true));
-        int y=501+scroll;
+        var composition=wrapChat(get("chat."+peer),185,16);
+        int extra=Math.clamp(composition.size()-1,0,2)*20;
+        boolean typing=scroll==0&&net.typingNow(peer)&&match.isEmpty()&&!arcade.pending(this);
+        boolean visibleUnread=false;
+        int y=501+scroll-extra-(typing?33:0);
         var ms=net.messages(peer);
-        Shape prev=g.getClip();g.clipRect(0,88,360,420);
+        int anchor=scroll>0&&lastBubble!=null?ms.size()-1:-1;
+        while(anchor>=0&&!lastBubble.equals(ms.get(anchor).id()))anchor--;
+        if(anchor<0)anchor=ms.size()-1;
+        if(scroll==0)newBelow=false;
+        lastBubble=ms.isEmpty()?null:ms.get(ms.size()-1).id();
+        Shape prev=g.getClip();g.clipRect(0,88,360,420-extra);
         for(int i=ms.size()-1;i>=0;i--){
             var m=ms.get(i);boolean mine=m.from().equals(net.me);int color=mine?WHITE:ink;
-            if(i==ms.size()-1){
+            if(i>anchor){
+                if(m.photo()!=null)scroll+=165;
+                else if(m.voice()!=null)scroll+=54;
+                else{int z=EmojiArt.sizeIfShort(m.text());scroll+=wrapChat(m.text(),225,z).size()*(z+5)+23;}
+                newBelow=true;continue;
+            }
+            if(i==anchor){
                 String time=Instant.ofEpochMilli(m.time()).atZone(ZoneId.systemDefault()).format(timeStyle());
-                String receipt=m.read()?"Read":net.cloudMode?"Delivered":"Sent to relay";
+                String receipt=m.read()?"Read":net.cloudMode?"Delivered":"Sent";
                 right((mine?receipt+"  ":"")+time,338,y-7,12,sub);y-=23;
             }
+            if(!mine&&!m.read()&&y>88&&y<=506-extra)visibleUnread=true;
             if(m.photo()!=null||m.voice()!=null){
                 boolean pic=m.photo()!=null;int x=mine?171:15,height=pic?158:47;y-=height;
                 if(pic)cover(m.photo(),x,y,174,height,14);else{rect(x,y,174,height,16,mine?BLUE:tile);waveform(m.voice(),x,y,color);}
-                if(y>=88&&y<506)hit(x,y,174,Math.min(height,506-y),()->{if(pic){photo=m.photo();photoOrigin=peer;open("Photo");}else net.play(m.voice());});
+                if(y>=88&&y<506-extra)hit(x,y,174,Math.min(height,506-extra-y),()->{if(pic){photo=m.photo();photoOrigin=peer;open("Photo");}else net.play(m.voice());});
             }else{
-                List<String> lines=new ArrayList<>();String s=m.text();int wi=0;
-                int size=EmojiArt.sizeIfShort(s),pitch=size+5;
-                while(!s.isEmpty()){
-                    int end=0;
-                    while(end<s.length()&&end<34)end=EmojiArt.next(s,end);
-                    while(end>1&&width(s.substring(0,end),size)>225)end=EmojiArt.previous(s,end);
-                    String a=s.substring(0,end);wi=Math.max(wi,width(a,size));lines.add(a);s=s.substring(end);
-                }
+                int size=EmojiArt.sizeIfShort(m.text()),pitch=size+5,wi=0;
+                List<String> lines=wrapChat(m.text(),225,size);
+                for(String a:lines)wi=Math.max(wi,width(a,size));
                 int height=lines.size()*pitch+16;y-=height;int x=mine?319-wi:15;
                 if(y<510&&y+height>=88){
                     rect(x,y,wi+26,height,17,mine?BLUE:tile);
                     int yy=y+8+pitch/2;for(String a:lines){text(a,x+13,yy,size,color);yy+=pitch;}
-                    if(y>=88&&y<506)hit(x,y,wi+26,Math.min(height,506-y),()->{inputs.put("chat."+peer,"“"+fit(m.text(),140,16)+"” ");select=false;});
+                    if(y>=88&&y<506-extra)hit(x,y,wi+26,Math.min(height,506-extra-y),()->{
+                        String key="chat."+peer,draft=get(key),quote="“"+fit(m.text(),140,16)+"” ";
+                        if(draft.startsWith(quote))return;
+                        if(quote.length()+draft.length()>480){info("Shorten your draft to add a quote");return;}
+                        inputs.put(key,quote+draft);input=key;select=false;
+                    });
                 }
             }
             y-=7;
         }
         g.setClip(prev);limit=Math.max(0,scroll-y+91);
+        // Send a receipt only after a focused, uncovered thread actually laid out the latest message.
+        if(focused&&scroll==0&&!alarm&&!net.incoming&&!links.visible()&&!shell.guarded(this)
+                &&!sideChat.active()&&visibleUnread){
+            synchronized(net){if(ms==net.messages(peer))net.read(peer);}
+        }
         if(ms.isEmpty())mid("Start a conversation",180,264,16,sub);
-        if(!match.isEmpty()&&challenger.equals(peer))button("Join  ·  "+selectedGame,15,457,330,43,BLUE,()->open("Invitation"));
-        else if(arcade.pending(this)&&arcade.inviter.equals(peer))button("View Arcade invite",15,457,330,43,BLUE,()->open("Arcade"));
-        else if(net.typingNow(peer)){rect(14,473,61,28,14,tile);for(int k=0;k<3;k++)dot(30+k*14,487-(int)(2*Math.sin(now*.011-k)),4,sub);}
-        if(net.cloudMode){
-            button("Photo",13,517,71,36,0x667486,()->open("Attach"));
-            button("Play",90,517,62,36,0x667486,()->open("Play"));
+        if(!match.isEmpty()&&challenger.equals(peer))button("Join  ·  "+selectedGame,15,457-extra,330,43,BLUE,()->open("Invitation"));
+        else if(arcade.pending(this)&&arcade.inviter.equals(peer))button("View Arcade invite",15,457-extra,330,43,BLUE,()->open("Arcade"));
+        else if(newBelow)button("New messages ↓",103,464-extra,154,34,BLUE,()->{scroll=0;newBelow=false;});
+        else if(typing){rect(14,473-extra,61,28,14,tile);for(int k=0;k<3;k++)dot(30+k*14,487-extra-(int)(2*Math.sin(now*.011-k)),4,sub);}
+        boolean hasNote=net.notePending();
+        String recipient=peer;
+        int actions=517-extra;
+        button("Photo",13,actions,71,36,0x667486,()->open("Attach"));
+        button(hasNote?"Send voice":"Voice",90,actions,99,36,hasNote?RED:0x667486,()->{
+            if(!peer.equals(recipient)||hasNote!=net.notePending())return;
+            if(!hasNote&&net.cloudMode&&!net.mediaReady(recipient)){
+                info(net.present.contains(recipient)?"Use Pocket 1.11.1 or newer on both phones":"Check that your friend is online and verified");
+                return;
+            }
+            if(!hasNote&&(calling()||tools.recording()||recorder.withMic())){info("Microphone in use");return;}
+            net.record(!hasNote,recipient);
+        });
+        if(hasNote)button("Cancel",195,actions,75,36,0x667486,net::cancelNote);
+        else button("Play",195,actions,60,36,0x667486,()->open("Play"));
+        if(hasNote)mid(net.recording?"Rec":"Ready",308,actions+18,-13,sub);
+        else if(net.cloudMode){
             boolean verified=net.present.contains(peer);
-            mid(verified?"End-to-end encrypted":"View safety code",249,535,14,verified?sub:accent);
-            hit(155,515,185,39,()->open("Safety code"));
-        }
-        else{
-            button("Photo",13,517,71,36,0x667486,()->open("Attach"));
-            button(net.recording?"Stop & send":"Voice",90,517,110,36,net.recording?RED:0x667486,()->net.record(!net.recording,peer));
-            button("Play",206,517,62,36,0x667486,()->open("Play"));
-            button("XYZ",274,517,70,36,0x667486,()->{String p=location.get();if(!p.isEmpty())type(" "+p);});
-        }
-        drafts.controls(this);
-        field("chat."+peer,"Message",13,566,221);
+            mid(verified?"Secure":"Verify",301,actions+18,-14,verified?sub:accent);
+            hit(260,actions-2,88,39,()->open("Safety code"));
+        }else button("XYZ",274,actions,70,36,0x667486,()->{String p=location.get();if(!p.isEmpty())type(" "+p);});
+        drafts.controls(this,extra);
+        composer(composition,extra);
         button(drafts.waiting(peer)?"…":"Send",284,567,63,40,drafts.waiting(peer)?sub:BLUE,this::send);
     }
     void call(){CallUI.draw(this);}

@@ -12,6 +12,7 @@ public final class PortProbe {
         for(String id:List.of("minecraft","fabricloader","fabric-api","pocket")){
             var v=fabric.getModContainer(id).orElseThrow().getMetadata().getVersion().getFriendlyString();
             System.out.println("PROBE "+id+" "+v);
+            if(id.equals("pocket")&&!v.equals("1.11.3"))throw new AssertionError(v);
             if(id.equals("minecraft")&&!v.equals("1.21.11"))throw new AssertionError(v);
         }
         for(String mapping:args){
@@ -22,14 +23,14 @@ public final class PortProbe {
                 System.out.println("PROBE Verified "+parts[0]+" pocket$"+handler);
             }
         }
-        for(String n:List.of("PocketClient","PocketClient$PhoneScreen","Phone","Panel","Panel$Quad","FrameReader","CameraRig","LiveView","CameraUI","SelfieGeometry","Comms","PhotoEditor","VideoRecorder")){
+        for(String n:List.of("PocketClient","PocketClient$PhoneScreen","Phone","Panel","Panel$Quad","FrameReader","CameraRig","LiveView","CameraUI","SelfieGeometry","HeldArm","GripSkin","CallLens","WorldBuffer","ShaderGuard","CallCapture","CallUI","KeybindsUI","PocketBindings","ContactNames","UserGuide","Comms","PhotoEditor","VideoRecorder")){
             Class.forName("dev.pocket."+n,false,target).getDeclaredMethods();
         }
         var initializer=Class.forName("net.fabricmc.api.ClientModInitializer",false,target);
         var entrypoint=fabric.getEntrypointContainers("client",initializer).stream()
             .filter(e->e.getProvider().getMetadata().getId().equals("pocket")).findFirst().orElseThrow().getEntrypoint();
         if(!entrypoint.getClass().getName().equals("dev.pocket.PocketClient"))throw new AssertionError("Wrong client entrypoint");
-        for(String item:List.of("art/phone.png","items/handset_0.json","lang/en_us.json"))
+        for(String item:List.of("art/phone.png","art/facetime.png","items/handset_0.json","items/handset_1.json","items/handset_2.json","items/handset_3.json","items/handset_4.json","items/handset_5.json","lang/en_us.json","assistant/vanilla-recipes-1.21.11.tsv"))
             if(target.getResource("assets/pocket/"+item)==null)throw new AssertionError(item);
         System.out.println("PROBE PASS");
     }

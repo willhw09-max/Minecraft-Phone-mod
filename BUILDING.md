@@ -1,28 +1,35 @@
 # Building Pocket
 
-Use Python 3.11 or newer and a JDK 25 installation. Set `JAVA_HOME` to the JDK directory. Run commands from the root of this checkout. The JDK can build all three targets.
+Use Python 3.11 or newer and JDK 25. For Minecraft 26.3, start in the project root. Set `JAVA_HOME` to your JDK directory. Run `python dependencies.py` once or point `POCKET_TOOLS` at an existing dependency cache. Run `python build.py` to create `build/Pocket-1.11.3.jar` and `build/relay.jar`.
 
-## Build one edition
+## Minecraft 1.20.1 and 1.21.11
 
-| Minecraft | Prepare once | Build | Output in `build/` |
+Run the pair of commands for your version from the source root. Each dependency script populates a separate cache under `POCKET_TOOLS`, which defaults to the parent of this checkout. Use an absolute path for the cache and run the dependency script once per version. Keep JDK 25 available for compilation and remapping.
+
+| Minecraft | Prepare dependencies | Build and test | Output in `build/` |
 | --- | --- | --- | --- |
-| 26.3 | `python dependencies.py` | `python build.py` | `Pocket-1.11.0.jar` and `relay.jar` |
-| 1.21.11 | `python port121/deps.py` | `python port121/build.py --probe` | `Pocket-1.11.0-mc1.21.11.jar` |
-| 1.20.1 | `python port120/deps.py` | `python port120/build.py --probe` | `Pocket-1.11.0-mc1.20.1.jar` |
+| 1.20.1 | `python port120/deps.py` | `python port120/build.py --probe --test` | `Pocket-1.11.3-mc1.20.1.jar` |
+| 1.21.11 | `python port121/deps.py` | `python port121/build.py --probe --test` | `Pocket-1.11.3-mc1.21.11.jar` |
 
-The scripts use `deps`, `mc12111` and `mc1201` next to the checkout. Set `POCKET_TOOLS` to the parent of an existing cache to build with it. Keep downloaded Minecraft files, mappings and model weights out of the repository.
+The scripts compile the phone with version-specific rendering and controls, regenerate the recipe index, then remap the client and its tests to Fabric’s runtime names. The 1.20.1 build adapts temporary copies of the sources for Java 17. The 1.21.11 build targets Java 21. To run the 1.20.1 checks under Java 17 on Windows, place the runtime at `mc1201/runtime17` in the cache. Otherwise the script uses the configured Java runtime. Set `POCKET_PORT121_OUTPUT` to redirect the 1.21.11 build directory.
 
-These commands build the slim client. Release filenames include the game version and `-slim` so you can tell them apart. The two ports adapt the same sources in `src/main` and remap them for the target game. Their runtime targets are Java 21 and 17 respectively. Use Java 25 for the 26.3 build and the standalone private relay.
+Use `--verify PATH-TO-JAR` on either port script to check a packaged mod with Fabric Loader. This checks the client entry point, resources and transformed hooks without joining a world. The public release instructions below apply to the corresponding published source tag.
+
+### Test a pair of clients
+
+Run `python tools/interop/check.py build/Pocket-1.11.3-mc1.20.1.jar build/Pocket-1.11.3-mc1.21.11.jar` with JDK 25. Any two 1.11.3 client JARs work, including the 26.3 client and packaged editions. The first JAR hosts the loopback relay. Reverse the arguments to swap hosts.
+
+The first test sends synthetic HD frames through isolated Cloud peers in memory. The second starts a guest JVM and checks numbers, a pending contact, messages, bidirectional video and hang-up over a local socket. Both use temporary identities. The tests require no live account, game installation or microphone.
 
 ## Build with local models
 
 Use a local Ollama store containing the Qwen2.5 models listed in [bundle_models.py](bundle_models.py). The script checks the expected files and writes a separate JAR.
 
 ```
-python bundle_models.py --model-store PATH --jar build/Pocket-1.11.0.jar --output build/Pocket-1.11.0-mc26.3.jar
+python bundle_models.py --model-store PATH --jar build/Pocket-1.11.3.jar --output build/Pocket-1.11.3-mc26.3.jar
 ```
 
-For another Minecraft version, substitute its input JAR and choose a different output filename. The model files and their license belong in the full edition only.
+The model files and their license belong in the full edition only.
 
 ## Working on Pocket
 
@@ -32,22 +39,23 @@ For another Minecraft version, substitute its input JAR and choose a different o
 
 The resources in `src/main/resources` include the finished artwork. To regenerate the original gallery, install Pillow and NumPy and run `python -B art/gallery.py`.
 
-For a private network, use [relay.jar](RELAY.md). The hosted Pocket Cloud service runs separately.
+The [standalone relay](RELAY.md) is for older private connections. The current client uses Pocket Cloud. The hosted service runs separately.
 
-## Reproduce the published downloads
+## Reproduce the 1.11.3 downloads
 
-The [release workflow](.github/workflows/pocket-release.yml) uses a Windows GitHub runner with Python 3.11.9 and Temurin 25.0.2+10. Use the code at the [verified build commit](https://github.com/willhw09-max/Minecraft-Phone-mod/tree/0f9996957058fd2f125285265027aa60fc1d034a) to reproduce 1.11.0. The original tag predates the packaging tool.
+Check out the `v1.11.3` tag in a Git clone. The [release workflow](.github/workflows/pocket-release.yml) runs on Windows with Python 3.11.9 and Temurin 25.0.2+10. Use the same versions for a byte comparison.
 
-1. Build all three clients using the commands above. The optional launch probes can be omitted.
-2. From the repository root, run `python tools/package_release.py` to create all six JARs in an empty `build/release` directory. The tool fetches the model data from the Ollama registry. Use `--model-store PATH` to use existing model files or `--slim-only` to skip the model downloads.
-3. For 1.11.0 the script checks each file against the [original SHA-256 list](tools/packaging/1.11.0/SHA256SUMS.txt). A single difference stops the build.
+1. Build all three clients as described above. The 26.3 build also creates the standalone relay.
+2. Run `python tools/package_release.py` to prepare the six JARs in an empty `build/release` directory. To use local model blobs, pass `--model-store PATH`. Use `--slim-only` for just the clients without models.
+3. After a full build, run `python tools/release_extras.py`. It reads the source tree from the current Git commit, packages the legacy relay and adds both ZIPs to `SHA256SUMS.txt`.
+4. Compare the finished files with the [published checksums](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/SHA256SUMS.txt). [VERIFY.md](VERIFY.md) also covers GitHub’s signed build record.
 
-The files under `tools/packaging/1.11.0` record ZIP entry order, timestamps and text line endings from the original archives. They let a later build reproduce the original packaging. Java classes come from compilation. Full adds the pinned model data, license, model settings and upstream manifests. The workflow checks the public release digests before it signs anything.
+## Run a release
 
-## Running a release
+For a fresh version, update all three clients, the download links and the notes under `docs/releases`. Test the changes before publishing. In **Actions → Build and verify Pocket → Run workflow**, select **main** and check **Publish a NEW version**. The workflow checks calls between the clients, signs the six JARs, both ZIPs and the checksum file, verifies their source commit and compares the draft uploads with the local files before publishing. It refuses to replace an existing tag.
 
-In **Actions → Build and verify Pocket → Run workflow**, select **main**. Leave publishing unchecked for a verification run. The workflow compiles each client, builds Slim and Full, signs the results and checks every JAR against the repository, workflow and commit.
+To verify a published version, select its release tag and leave publishing unchecked. The build must match all nine public downloads, including the source archive. A checkout with later documentation changes has a different source archive.
 
-For a new version, update the version in all three builds, the output filenames and the download links before running the workflow. Test the new version first. Select **Publish a NEW version** only when the release is ready. The separate publishing job rechecks the signed JARs, uploads them with their checksums to a new draft, then publishes and verifies the release. It does not replace an existing tag. GitHub locks the assets after publication. The optional private relay is a separate build.
+## Older releases
 
-[Verify a download](VERIFY.md) · [Back to Pocket](README.md)
+The 1.11.0 tag predates the release tools. Use the [original verification commit](https://github.com/willhw09-max/Minecraft-Phone-mod/tree/0f9996957058fd2f125285265027aa60fc1d034a) and its [build instructions](https://github.com/willhw09-max/Minecraft-Phone-mod/blob/0f9996957058fd2f125285265027aa60fc1d034a/BUILDING.md) to reproduce those six clients.

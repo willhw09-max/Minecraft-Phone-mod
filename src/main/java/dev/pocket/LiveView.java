@@ -24,7 +24,7 @@ final class LiveView implements AutoCloseable {
         if(mc==null||zoom<1){close();return false;}
         try{
             var src=mc.gameRenderer.mainRenderTarget().getColorTexture();
-            if(src!=lastSource){lastSource=src;failed=false;}
+            if(src!=lastSource){lastSource=src;failed=false;ready=false;}
             if(failed){dispose();return false;}
             if(src==null||src.isClosed()||(src.usage()&GpuTexture.USAGE_COPY_SRC)==0){
                 close();return false;

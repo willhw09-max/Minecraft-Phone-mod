@@ -3,16 +3,19 @@ import re
 def adapt(folder):
     for p in folder.rglob('*.java'):
         s=p.read_text('utf8')
+        s=s.replace('ItemUseAnimation','UseAnim')
         s=s.replace('Math.clamp(','Compat17.clamp(').replace('Thread.ofPlatform()','new Compat17()').replace('Thread.ofVirtual()','new Compat17()').replace('Thread.startVirtualThread(', 'Compat17.spawn(')
         s=s.replace('usage.getFirst()', 'usage.peekFirst()').replace('cells.getFirst()','cells.peekFirst()').replace('.getFirst()', '.get(0)')
         s=s.replace('recent.putFirst(','Compat17.push(recent,').replace('recent.pollLastEntry()','Compat17.pop(recent)')
         s=s.replace('hidden.removeFirst()', 'hidden.remove(hidden.iterator().next())')
         s=s.replace('turns.addFirst(', 'turns.add(0,').replace('a.addFirst("Folder")','a.add(0,"Folder")').replace('entries.addFirst(row)','entries.add(0,row)')
         s=s.replace('recent.addFirst(', 'recent.add(0,').replace('copy.removeFirst()', 'copy.remove(0)')
+        if p.name=='PocketActions.java':
+            s=s.replace("for(var m:n.messages(who).reversed()){","var history=n.messages(who);for(int mi=history.size()-1;mi>=0;mi--){ var m=history.get(mi);")
         if p.name=='AssistantUI.java':s=s.replace('history.removeFirst()', 'history.remove(0)')
         for n in ['pics','posts','recent']:
             s=s.replace(n+'.removeLast()',n+'.remove('+n+'.size()-1)')
-        for n in ['entries','lines','m','ms']:
+        for n in ['entries','lines','m','ms','result','retries']:
             s=re.sub(r'\b'+n+r'\.getLast\(\)', 'Compat17.last('+n+')',s)
         if p.name=='CommunityApps.java':
             s=s.replace('App a=JSON.fromJson(new String(bytes,StandardCharsets.UTF_8),App.class);','''App a;

@@ -41,7 +41,7 @@ final class DiscordLinkScreen {
     }
     private boolean ready(Phone p){
         return p.focused&&p.page.equals("Wi-Fi")&&!p.net.online&&!p.net.cloudMode&&p.net.status.equals("Offline")
-            &&!p.net.incoming&&!p.alarm&&!p.shell.guarded(p)&&!p.links.visible()&&!p.networkUI.hosting()
+            &&!p.net.incoming&&!p.alarm&&!p.shell.guarded(p)&&!p.links.visible()
             &&p.networkUI.available()&&job==null;
     }
     private void request(Callable<Object> step){

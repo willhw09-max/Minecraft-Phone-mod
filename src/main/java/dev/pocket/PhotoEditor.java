@@ -24,6 +24,10 @@ final class PhotoEditor {
         var e=editors.get(p);
         return e!=null&&e.started!=0&&!e.editing&&ms-e.started<1650;
     }
+    static boolean editing(Phone p){
+        var editor=editors.get(p);
+        return editor!=null&&editor.editing&&p.page.equals("Photo");
+    }
     static void leave(Phone p){
         var e=editors.get(p);
         if(e!=null){e.source=e.preview=null;e.started=0;e.editing=false;}

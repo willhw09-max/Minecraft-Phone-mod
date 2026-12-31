@@ -118,7 +118,7 @@ final class AssistantOffline {
                 ||q.matches("how many (?:(?:wooden|wood) )?planks (?:do (?:i|you|we) get|can (?:i|you|we) get|come) from (?:a|one|1) (?:wood(?:en)? )?log")
                 ||q.matches(how+"(?:craft|make|turn) (?:(?:wooden|wood) )?planks (?:from|out of) logs?")
                 ||(minecraft&&q.matches("(?:wooden |wood )?planks? (?:crafting )?recipe"))
-                ||(minecraft&&q.matches(how+"(?:craft|make) (?:(?:wooden|wood) )?planks"))) 
+                ||(minecraft&&q.matches(how+"(?:craft|make) (?:(?:wooden|wood) )?planks")))
             return "In vanilla Minecraft, 1 ordinary log in the crafting grid produces 4 matching wooden planks.";
         for(Fact f:FACTS){
             String item="(?:"+f.item()+")", ingredient="(?:"+f.ingredients()+")";
@@ -475,6 +475,3 @@ final class AssistantOffline {
         return Pattern.compile("(?<![a-z0-9_.:-])"+Pattern.quote(s)+"(?![a-z0-9_.:-])").matcher(q).find();
     }
 }
-
-
-
