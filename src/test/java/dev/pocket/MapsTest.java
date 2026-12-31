@@ -30,16 +30,16 @@ public final class MapsTest {
         Path dir=Files.createTempDirectory("pocket-maps-test");
         try(Phone p=new Phone(dir,"Steve")){
             check(!p.installed("Maps"),"Maps app optional by default");
-            p.home();p.open("App Store");tap(p,281,349);check(p.installed("Maps"),"GET Maps from store");tap(p,281,349);check(p.page.equals("Maps"),"OPEN Maps from store");p.maps.set(terrain("a",2));draw(p);
+            p.home();p.open("App Store");tap(p,281,238);check(p.installed("Maps"),"GET Maps from store");tap(p,281,238);check(p.page.equals("Maps"),"OPEN Maps from store");p.maps.set(terrain("a",2));draw(p);
             tap(p,300,185);check(p.maps.destination!=null&&!p.maps.savedDestination,"tap exact map destination");
             MapsUI.Pin selected=p.maps.destination;
-            tap(p,178,537);check(p.maps.pins.equals(List.of(selected))&&p.maps.savedDestination,"save destination");
-            tap(p,65,537);check(p.maps.pins.size()==2&&p.maps.destination.equals(new MapsUI.Pin(0,64,0)),"save current location");
-            tap(p,290,537);check(p.maps.destination.equals(selected),"browse pins");
-            tap(p,180,579);check(p.maps.destination==null&&p.maps.pins.size()==2,"clear leaves saved pins");
-            tap(p,290,537);check(p.maps.destination.equals(selected),"reselect saved destination");
-            tap(p,178,537);check(p.maps.pins.size()==1,"remove only selected pin");
-            int zoom=p.maps.zoom;tap(p,290,114);check(p.maps.zoom==zoom+1,"zoom out");
+            tap(p,90,566);check(p.maps.pins.equals(List.of(selected))&&p.maps.savedDestination,"save destination");
+            tap(p,289,401);check(p.maps.pins.size()==2&&p.maps.destination.equals(new MapsUI.Pin(0,64,0)),"save current location");
+            tap(p,302,466);check(p.maps.destination.equals(selected),"browse pins");
+            tap(p,261,567);check(p.maps.destination==null&&p.maps.pins.size()==2,"clear leaves saved pins");
+            tap(p,302,466);check(p.maps.destination.equals(selected),"reselect saved destination");
+            tap(p,90,566);check(p.maps.pins.size()==1,"remove only selected pin");
+            int zoom=p.maps.zoom;tap(p,262,121);check(p.maps.zoom==zoom+1,"zoom out");
             p.maps.set(terrain("a",p.maps.step()));tap(p,327,114);check(p.maps.zoom==zoom,"zoom in");
             p.maps.set(terrain("b",2));draw(p);check(p.maps.pins.isEmpty()&&p.maps.destination==null,"separate world/dimension pins");
             p.maps.set(terrain("a",2));draw(p);check(p.maps.pins.equals(List.of(new MapsUI.Pin(0,64,0))),"world pins restored");

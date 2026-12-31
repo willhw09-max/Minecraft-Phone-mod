@@ -395,7 +395,7 @@ final class NetworkUI implements AutoCloseable {
             p.right("Copy",328,130,-13,p.accent);
             p.hit(243,115,100,36,()->{if(digits.equals(p.net.number))p.copyNumber();});
         }
-        String state=p.net.online?(hub()!=null?"Paired mode":"Connected"):hosting?"Hosting":connected(p)?"Relay":"Offline";
+        String state=p.net.cloudMode?(p.net.online?"Cloud":"Offline"):p.net.online?(hub()!=null?"Paired":"Connected"):hosting?"Hosting":connected(p)?"Relay":"Offline";
         int color=p.net.online?0x138d55:p.sub;
         int width=p.width(state,-12)+18;
         p.tint(331-width,95,width,24,12,color,29);

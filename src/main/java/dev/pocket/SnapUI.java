@@ -21,6 +21,7 @@ final class SnapUI {
     }
     void draw(Phone p){
         p.title("Snap");
+        if(p.net.cloudMode){p.privateFeature("Private Snaps");return;}
         if(mode==Mode.VIEW){view(p);return;}
         switch(mode){
             case PICK -> pick(p);

@@ -45,13 +45,33 @@ final class Album implements AutoCloseable {
             }catch(IOException e){error="Can't read photo folder";}
         });
     }
+    private final Map<BufferedImage,java.nio.file.attribute.FileTime> savedTimes=Collections.synchronizedMap(new WeakHashMap<>());
+    void updatePhoto(Path file)throws IOException{
+        BufferedImage old=null;
+        for(BufferedImage pic:pics)if(file.equals(pathOf(pic))){old=pic;break;}
+        if(Files.notExists(file,LinkOption.NOFOLLOW_LINKS)){
+            if(old!=null){pics.remove(old);photoPaths.remove(old);details.remove(old);}
+            return;
+        }
+        checkedMedia(dir,"photos",file,".png");
+        var modified=Files.getLastModifiedTime(file,LinkOption.NOFOLLOW_LINKS);
+        if(old!=null&&modified.equals(savedTimes.get(old)))return;
+        BufferedImage image=read(file);
+        if(image==null||!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))return;
+        savedTimes.put(image,modified);
+        if(old!=null){pics.remove(old);photoPaths.remove(old);details.remove(old);}
+        photoPaths.put(image,file);
+        PhotoDetails capture=PhotoDetails.read(file);
+        if(capture!=null)details.put(image,capture);
+        keep(image,true);
+    }
     void reload(){
         try{
             Path file=dir.resolve("wallpaper.png");
-            custom=Files.exists(file)?read(file):null;
+            custom=Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)?read(file):null;
         }catch(Exception e){error="Could not load wallpaper.png";}
     }
-    private BufferedImage read(Path path)throws IOException{
+    static BufferedImage read(Path path)throws IOException{
         try(ImageInputStream stream=ImageIO.createImageInputStream(path.toFile())){
             if(stream==null)return null;
             var readers=ImageIO.getImageReaders(stream);
@@ -144,6 +164,7 @@ final class Album implements AutoCloseable {
                 temp=Files.createTempFile(path.getParent(),"pocket-",".tmp");
                 if(!ImageIO.write(image,"png",temp.toFile()))throw new IOException("PNG encoding error");
                 replace(temp,path);
+                if(!wallpaper)try{savedTimes.put(image,Files.getLastModifiedTime(path));}catch(IOException ignored){}
             }catch(IOException e){
                 if(!wallpaper){pics.remove(image);photoPaths.remove(image);details.remove(image);}
                 error="Could not write image";return;

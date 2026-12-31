@@ -85,7 +85,7 @@ final class MapsUI {
     void draw(Phone p){
         p.title("Maps");
         Snapshot s=view;
-        if(s==null){shown=null;p.rect(X,Y,SIZE,SIZE,18,p.tile);p.mid("Waiting for world data",180,248,-19,p.ink);p.mid("Open a Minecraft world",180,278,14,p.sub);return;}
+        if(s==null){shown=null;AppPanel.empty(p,"Maps",243,"Waiting for a map","Open a Minecraft world to see","the terrain around you.");return;}
         load(p);
         p.rect(X,Y,SIZE,SIZE,16,UNKNOWN);
         Shape prev=p.g.getClip();p.g.clip(new RoundRectangle2D.Float(X,Y,SIZE,SIZE,26,26));
@@ -111,23 +111,42 @@ final class MapsUI {
         p.g.setStroke(new BasicStroke(3f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));p.g.setColor(Color.WHITE);p.g.drawLine(sx,sy,tx,ty);p.g.setStroke(new BasicStroke(1));
         p.g.setClip(prev);
         shown=s;
-        p.rect(X+8,Y+8,40,30,12,0x364b51);p.mid("N ↑",X+28,Y+23,-14,Display.WHITE);
-        p.button("−",X+SIZE-84,Y+8,34,32,DARK,()->zoom(1));p.button("+",X+SIZE-44,Y+8,34,32,DARK,()->zoom(-1));
-        p.rect(X+9,Y+SIZE-31,120,23,9,0x364b51);p.mid((s.step()*CELLS)+" blocks across",X+69,Y+SIZE-19,12,Display.WHITE);
-        p.text(p.fit(s.dimension()+"   XYZ "+floor(s.x())+", "+floor(s.y())+", "+floor(s.z()),332,13),15,445,13,p.ink);
+        p.rect(X+10,Y+10,45,38,14,p.tile);p.mid("N",X+32,Y+36,-14,p.ink);
+        p.g.setColor(new Color(RED));p.g.fillPolygon(new int[]{X+32,X+27,X+37},new int[]{Y+16,Y+24,Y+24},3);
+        int zx=X+SIZE-101;
+        p.rect(zx,Y+10,91,41,14,p.tile);p.rect(zx+45,Y+18,1,25,0,p.line);
+        p.mid("−",zx+22,Y+29,26,zoom==STEPS.length-1?p.sub:p.ink);
+        p.mid("+",zx+68,Y+29,26,zoom==0?p.sub:p.ink);
+        p.hit(zx,Y+8,45,44,()->zoom(1));p.hit(zx+45,Y+8,46,44,()->zoom(-1));
+        String scale=(s.step()*CELLS)+" blocks across";
+        p.tint(X+9,Y+SIZE-36,p.width(scale,13)+22,26,10,0x14191e,187);
+        p.text(scale,X+20,Y+SIZE-23,13,Display.WHITE);
+        p.rect(16,444,328,159,17,p.tile);
+        String location="XYZ   "+floor(s.x())+",  "+floor(s.y())+",  "+floor(s.z());
+        p.text(p.fit(location,215,13),29,466,13,p.sub);
+        if(!pins.isEmpty())AppPanel.link(p,"Pins ("+pins.size()+")",330,466,p.accent,this::browse);
+        else p.right(p.fit(s.dimension(),85,13),330,466,13,p.sub);
         if(destination==null){
-            p.mid("Tap map to set destination",180,477,-16,p.ink);p.mid("Purple: visible players • red: saved pins",180,499,12,p.sub);
+            p.text("Tap the map to set a destination",29,497,-17,p.ink);
+            p.dot(34,522,5,0x9458c9);p.text("Players",46,522,14,p.sub);
+            p.dot(126,522,5,RED);p.text("Saved pins",138,522,14,p.sub);
+            p.button("Pin here",28,547,304,44,0x076fe0,()->save(p,new Pin(floor(s.x()),floor(s.y()),floor(s.z()))));
         }else{
             double d=distance(s.x(),s.z(),destination),b=bearing(s.x(),s.z(),destination),t=turn(heading(s.yaw()),b);
-            String instruction=d<4?"You have arrived":Math.abs(t)<12?"Go straight":(Math.abs(t)>165?"Turn around":(t<0?"Turn left ":"Turn right ")+Math.round(Math.abs(t))+"°");
-            p.mid(instruction+" • "+Math.round(d)+"m "+cardinal(b),180,476,-16,p.ink);
-            p.mid("Destination X "+destination.x()+" Z "+destination.z()+" • direct line",180,498,12,p.sub);
+            String instruction=d<4?"You’ve arrived":Math.abs(t)<12?"Go straight":(Math.abs(t)>165?"Turn around":(t<0?"Turn left ":"Turn right ")+Math.round(Math.abs(t))+"°");
+            String away=Math.round(d)+" blocks "+cardinal(b);
+            p.text(instruction,29,497,-17,p.ink);
+            p.right(p.fit(away,155,14),330,497,14,p.sub);
+            p.text(p.fit("X "+destination.x()+"   Z "+destination.z()+"    ·    Direct distance",303,14),29,522,14,p.sub);
+            p.button(savedDestination?"Remove pin":"Save pin",26,547,143,44,savedDestination?0xc9343c:0x076fe0,()->{
+                if(savedDestination)remove(p);else save(p,destination);
+            });
+            p.rect(177,547,157,44,22,p.paper);
+            p.mid("Clear destination",255,569,-14,p.accent);
+            p.hit(177,547,157,44,()->{destination=null;savedDestination=false;cursor=-1;});
+            p.tint(X+SIZE-105,Y+SIZE-51,96,42,14,0x14191e,195);p.mid("Pin here",X+SIZE-57,Y+SIZE-30,-14,Display.WHITE);
+            p.hit(X+SIZE-105,Y+SIZE-52,96,44,()->save(p,new Pin(floor(s.x()),floor(s.y()),floor(s.z()))));
         }
-        p.button("Pin here",14,519,104,36,GREEN,()->save(p,new Pin(floor(s.x()),floor(s.y()),floor(s.z()))));
-        p.button(savedDestination?"Remove pin":"Save pin",123,519,114,36,savedDestination?RED:BLUE,()->{if(savedDestination)remove(p);else save(p,destination);});
-        p.button("Pins ("+pins.size()+")",242,519,104,36,DARK,this::browse);
-        p.button("Clear destination",86,563,188,32,0x62747b,()->{destination=null;savedDestination=false;cursor=-1;});
-        p.mid("Client-loaded terrain • no road routing",180,611,11,p.sub);
     }
     boolean click(Phone p,int x,int y){if(shown==null||x<X||y<Y||x>=X+SIZE||y>=Y+SIZE)return false;pick(p,shown,x,y);return true;}
     static void marker(Phone p,int x,int y,int color,int r){p.dot(x,y,r+2,Display.WHITE);p.dot(x,y,r,color);}

@@ -122,42 +122,51 @@ final class NotesUI {
         list(p);
     }
     private void list(Phone p){
-        p.title("Notes");
-        p.text("On this device only",20,91,12,p.sub);
+        AppPanel.title(p,"Notes");
+        p.right("On this device",340,90,13,p.sub);
         if(unreadable){
-            p.mid("Notes could not be read",180,260,-19,p.ink);
-            p.mid("Original data has not been changed.",180,289,14,p.sub);return;
+            AppPanel.empty(p,"Notes",224,"Can’t read notes","Your saved notes are still here.","Pocket hasn’t changed the file.");return;
         }
-        p.button("+ Note",16,110,102,37,GOLD,()->openEditor(p,null,Kind.TEXT));
-        p.button("+ To-do",129,110,102,37,GOLD,()->openEditor(p,null,Kind.TODO));
-        p.button("+ XYZ",242,110,102,37,GOLD,()->openEditor(p,null,Kind.LOCATION));
-        p.text(notes.size()+" notes",20,165,-13,p.sub);
-        int top=181,bottom=610,row=68;
-        p.limit=Math.max(0,notes.size()*row-(bottom-top));p.scroll=Math.clamp(p.scroll,0,p.limit);
+        int gold=p.dark?0xffce48:0x8b5e00;
+        p.rect(16,113,328,44,14,p.tile);
+        String[] labels={"+ Note","+ To-do","+ XYZ"};
+        for(int i=0;i<3;i++){
+            int left=16+i*109;Kind k=Kind.values()[i];
+            if(i>0)p.rect(left,124,1,22,0,p.line);
+            p.mid(labels[i],left+54,135,-16,gold);
+            p.hit(left,113,109,44,()->openEditor(p,null,k));
+        }
         if(notes.isEmpty()){
-            p.mid("No notes yet",180,273,-22,p.ink);
-            p.mid("Write a thought, task or location.",180,301,14,p.sub);
+            p.scroll=p.limit=0;
+            AppPanel.empty(p,"Notes",270,"No notes yet","Tap + Note to start writing, or use","+ XYZ to save your current location.");
+            return;
         }
-        Shape old=p.g.getClip();p.g.clipRect(0,top,360,bottom-top);
-        for(int i=0;i<notes.size();i++){
-            int y=top+i*row-p.scroll;if(y+row<=top||y>=bottom)continue;
-            Note n=notes.get(i);int left=57;
-            p.rect(15,y,330,63,11,p.tile);
-            if(n.kind()==Kind.TODO)check(p,35,y+23,n.done());
-            else p.mid(n.kind()==Kind.LOCATION?"XYZ":"-",35,y+24,-12,GOLD);
-            p.text(p.fit(n.title(),264,-16),left,y+19,-16,n.done()?p.sub:p.ink);
+        p.text("Saved",19,185,-19,p.ink);
+        p.right(notes.size()==1?"1 note":notes.size()+" notes",339,186,14,p.sub);
+        int top=206,bottom=607,row=66;
+        AppPanel.group(p,top,bottom,notes.size(),row,(i,y)->{
+            Note n=notes.get(i);int left=62;
+            if(i>0)p.rect(left,y,282,1,0,p.line);
+            if(n.kind()==Kind.TODO)check(p,39,y+33,n.done());
+            else if(n.kind()==Kind.LOCATION){
+                p.dot(39,y+30,8,gold);p.dot(39,y+30,3,p.tile);
+                p.g.setColor(new Color(gold));p.g.fillPolygon(new int[]{32,46,39},new int[]{y+34,y+34,y+44},3);
+            }else{
+                p.rect(30,y+23,18,20,4,gold);p.rect(32,y+28,14,13,2,p.tile);
+                p.rect(34,y+31,10,1,0,gold);p.rect(34,y+35,7,1,0,gold);
+            }
+            String date=DATE.format(Instant.ofEpochMilli(n.updated()));
+            p.text(p.fit(n.title(),259-p.width(date,13),-16),left,y+22,-16,n.done()?p.sub:p.ink);
+            p.right(date,328,y+22,13,p.sub);
             String preview=n.body().replace('\n',' ').strip();
-            p.text(p.fit(preview.isEmpty()?(n.kind()==Kind.TODO?(n.done()?"Completed":"Incomplete"):"Empty note"):preview,265,13),left,y+40,13,p.sub);
-            p.right(DATE.format(Instant.ofEpochMilli(n.updated())),327,y+53,10,p.sub);
-            int a=Math.max(top,y),b=Math.min(bottom,y+63);
-            p.hit(15,a,330,b-a,()->openEditor(p,n,n.kind()));
-            if(n.kind()==Kind.TODO)p.hit(15,a,39,b-a,()->complete(p,n));
-        }
-        p.g.setClip(old);
+            p.text(p.fit(preview.isEmpty()?(n.kind()==Kind.TODO?(n.done()?"Completed":"To-do"):"Empty note"):preview,265,14),left,y+44,14,p.sub);
+            AppPanel.tap(p,16,y,328,row,top,bottom,()->openEditor(p,n,n.kind()));
+            if(n.kind()==Kind.TODO)AppPanel.tap(p,16,y,46,row,top,bottom,()->complete(p,n));
+        });
     }
     private void editor(Phone p){
         p.title(editing.isEmpty()?"New note":"Edit note");
-        p.button("Save",253,35,91,35,GOLD,()->save(p));
+        AppPanel.link(p,"Save",338,54,p.dark?0xffce48:0x8b5e00,()->save(p));
         p.text(switch(kind){case TEXT->"NOTE";case TODO->"TO-DO";case LOCATION->"COORDINATES";},20,99,-12,p.sub);
         p.field(TITLE,"Title",16,112,328);
         int top=171,bottom=kind==Kind.TEXT?538:493;
@@ -166,14 +175,14 @@ final class NotesUI {
             p.rect(16,508,328,42,12,p.tile);check(p,37,529,done);
             p.text(done?"Completed":"Mark complete",57,529,16,p.ink);p.hit(16,508,328,42,()->done=!done);
         }else if(kind==Kind.LOCATION){
-            p.button("Update current XYZ",16,508,328,42,GOLD,()->{
+            AppPanel.action(p,"Update current XYZ",16,511,328,p.accent,()->{
                 String xyz=Objects.toString(p.location.get(),"");
                 if(xyz.isBlank())p.info("No current world location");else p.inputs.put(BODY,xyz);
             });
         }
-        p.button("Cancel",16,564,154,37,0x747480,()->cancel(p));
-        if(!editing.isEmpty())p.button("Delete",190,564,154,37,RED,()->confirmDelete=true);
-        else p.text("Local only",245,582,13,p.sub);
+        AppPanel.action(p,"Cancel",16,565,154,p.sub,()->cancel(p));
+        if(!editing.isEmpty())AppPanel.action(p,"Delete",190,565,154,p.dark?0xff8079:0xc1272d,()->confirmDelete=true);
+        else p.right("On this device",336,587,13,p.sub);
         if(confirmDelete){
             p.hits.clear();p.tint(0,26,360,597,0,BLACK,125);
             p.rect(25,232,310,156,18,p.tile);
@@ -194,7 +203,7 @@ final class NotesUI {
         p.rect(18,top+2,324,bottom-top-4,10,p.tile);
         Shape old=p.g.getClip();p.g.clipRect(25,top+8,306,bottom-top-16);
         if(active&&p.select&&!value.isEmpty())p.tint(26,top+8,304,bottom-top-16,4,BLUE,44);
-        if(value.isEmpty())p.text("Write a note...",31,top+20,16,p.sub);
+        if(value.isEmpty())p.text(kind==Kind.TODO?"Add details…":"Write a note…",31,top+20,16,p.sub);
         else for(int i=0;i<lines.size();i++)p.text(lines.get(i),31,top+20+i*21-p.scroll,16,p.ink);
         if(active&&p.now%1050<620){
             String last=lines.getLast();int x=31+p.width(last,16),y=top+10+(lines.size()-1)*21-p.scroll;
@@ -222,7 +231,7 @@ final class NotesUI {
         return lines;
     }
     private static void check(Phone p,int x,int y,boolean checked){
-        p.dot(x,y,11,checked?GOLD:p.line);if(!checked)p.dot(x,y,8,p.tile);
+        p.dot(x,y,11,checked?GOLD:(p.dark?0x96969c:0x8d8d94));if(!checked)p.dot(x,y,8,p.tile);
         else{Graphics2D q=(Graphics2D)p.g.create();q.setColor(Color.WHITE);q.setStroke(new BasicStroke(2.1f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));q.drawLine(x-4,y,x-1,y+4);q.drawLine(x-1,y+4,x+5,y-4);q.dispose();}
     }
     static BufferedImage icon(){

@@ -8,13 +8,11 @@ public final class ExtraAppsTest {
         try(Phone p=new Phone(Files.createTempDirectory("pocket-apps"),"Alex")){
             for(String name:Phone.OPTIONAL_APPS)check(!p.installed(name),name+" optional");
             p.home();tap(p,60,580);check(p.page.equals("App Store"),"store opens");
-            for(int i=0;i<7;i++){
-                if(i==1||i==2)continue;
-                String name=i==0?"Google":Phone.OPTIONAL_APPS.get(i-2);
-                tap(p,282,163+i*62);check(p.installed(name),"GET "+name);
+            for(String name:Phone.OPTIONAL_APPS){
+                p.inputs.put("store.search",name);
+                tap(p,282,168);check(p.installed(name),"GET "+name);
             }
-            p.scroll(-3);tap(p,282,163+7*62-126);check(p.installed("Music"),"GET Music");
-            tap(p,282,163+8*62-126);check(p.installed("YouTube"),"GET YouTube");
+            p.inputs.remove("store.search");
             p.album.set("hide.8 Block Pool",false);p.album.set("hide.Stone Paper Scissors",false);
             p.home();tap(p,270,518);check(p.homePage==1,"second home screen");
             tap(p,90,518);check(p.homePage==0,"first home screen");

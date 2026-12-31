@@ -71,7 +71,7 @@ public final class GameRelayTest {
         tap(a,240,382);tap(b,240,382);
         waitFor("simultaneous Arcade rematch",()->x.round!=null&&y.round!=null,a,b);
         check(x.token.equals(y.token)&&!previous.equals(x.token),"new Arcade rematch ID");
-        a.home();waitFor("Arcade cancellation",()->y.round==null&&y.friend.isEmpty(),a,b);
+        a.home();check(x.round!=null&&x.minimized,"Home keeps multiplayer active");x.leave(a);waitFor("Arcade cancellation",()->y.round==null&&y.friend.isEmpty(),a,b);
         b.home();
     }
     static void arcadeWatch(Phone a,Phone b)throws Exception{

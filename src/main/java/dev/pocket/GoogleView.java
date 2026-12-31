@@ -70,10 +70,16 @@ final class GoogleView implements AutoCloseable {
         final int shotDelay;
         final boolean video;
         final Path rememberedRoot;
+        static Browser videoSite(String name){
+            Browser b=new Browser(name,40);
+            // The first navigation is queued after this factory returns.
+            b.detailMode=false;
+            return b;
+        }
         Browser(){this("Google",78);}
         Browser(String service,int shotDelay){this(service,shotDelay,null);}
         Browser(String service,int shotDelay,Path rememberedRoot){
-            this.service=service;video=service.startsWith("YouTube");this.shotDelay=video?40:Math.clamp(shotDelay,75,500);
+            this.service=service;video=service.startsWith("YouTube")||service.equals("TikTok");this.shotDelay=video?40:Math.clamp(shotDelay,75,500);
             this.rememberedRoot=rememberedRoot;
             worker=Thread.ofVirtual().name("Pocket "+service).start(this::run);
         }
@@ -229,13 +235,16 @@ final class GoogleView implements AutoCloseable {
                 stage="navigation";
                 long nextHistory=0,nextCaptureFloor=0,pushStarted=0,nextFit=0;
                 int missed=0;
-                Shot pendingShot=null;long awaitingPaint=0;
+                Shot pendingShot=null;long awaitingPaint=0,nextStream=0;
+                CDP.Request navigation=null;
+                long queuedAt=0;int fitAttempts=0;
                 while(!closed){
                     long now=System.nanoTime();
                     boolean urgent=repaint.get()&&started;
                     long wait=pushMode?(pushed.get()!=null||!acknowledgments.isEmpty()?1:video?4:10):started?Math.clamp(TimeUnit.NANOSECONDS.toMillis(Math.max(nextCaptureFloor,urgent?now:nextShot)-now),1,40):100;
                     stage="input";
                     if(page.disconnected||browser.disconnected){stage="connection";throw new IOException("Browser closed");}
+                    if(navigation!=null)wait=navigation.response().isDone()?0:8;
                     if(pendingShot!=null)wait=pendingShot.request.response.isDone()?0:3;
                     else if(wheel.get()!=0)wait=0;
                     // Chromium temporarily overrides surface metrics during a screenshot. Dispatch pointer and
@@ -251,7 +260,7 @@ final class GoogleView implements AutoCloseable {
                             catch(IOException|TimeoutException|ExecutionException e){pushOverflow=true;break;}
                         }
                         if(pushOverflow){
-                            pushMode=false;try{page.call("Page.stopScreencast",obj(),700);}catch(Exception ignored){}
+                            pushMode=false;nextStream=System.nanoTime()+2000*MS;try{page.call("Page.stopScreencast",obj(),700);}catch(Exception ignored){}
                             pushed.set(null);acknowledgments.clear();repaint.set(true);
                         }
                     }
@@ -284,12 +293,7 @@ final class GoogleView implements AutoCloseable {
                                 if(pushMode)try{page.call("Page.stopScreencast",obj(),700);}catch(Exception ignored){}
                                 pushMode=false;pushed.set(null);acknowledgments.clear();pushOverflow=false;
                                 generation.incrementAndGet();detailMode=!detailMode;lastCapture=null;
-                                if(!detailMode){
-                                    try{
-                                        page.call("Page.startScreencast",obj("format","jpeg","quality",78,"maxWidth",WIDTH,"maxHeight",HEIGHT,"everyNthFrame",1),1800);
-                                        pushMode=true;pushStarted=System.nanoTime();
-                                    }catch(Exception ignored){}
-                                }
+                                nextStream=0;awaitingPaint=0;
                                 nextCaptureFloor=nextShot=System.nanoTime();activity(1600);repaint.set(true);
                             }
                             case "Pocket.key" -> {
@@ -323,12 +327,34 @@ final class GoogleView implements AutoCloseable {
                                 // Search already clears pending commands. Never poll an unrelated input here.
                                 stage="navigation";
                                 invalidateFrame();lastCapture=null;missed=0;nextFit=nextCaptureFloor=0;
-                                JsonObject navigation=page.call("Page.navigate",action.params());
-                                if(navigation.has("errorText")&&commands.isEmpty())throw new IOException("Page failed to load");
-                                started=true;nextShot=System.nanoTime();nextHistory=0;fitPending=true;activity(4500);repaint.set(true);
+                                if(navigation!=null)page.discard(navigation);
+                                // Keep the input worker responsive to a replacement search during a slow connection.
+                                navigation=page.begin("Page.navigate",action.params(),1800);
+                                queuedAt=System.nanoTime();fitAttempts=0;started=false;nextStream=0;
+                                nextShot=queuedAt;nextHistory=0;fitPending=true;repaint.set(true);
                             }
                             default -> page.call(action.method(),action.params());
                         }
+                    }
+                    if(navigation!=null){
+                        stage="navigation";
+                        if(!navigation.response().isDone()){
+                            if(System.nanoTime()-queuedAt>20_000*MS)throw new IOException("Navigation timed out");
+                            if(System.nanoTime()-queuedAt>3500*MS)status="Waiting for "+service+" to respond...";
+                            continue;
+                        }
+                        JsonObject result=page.finish(navigation,0);navigation=null;
+                        Command replacement=commands.peek();
+                        if(replacement!=null&&"Page.navigate".equals(replacement.method()))continue;
+                        if(result.has("errorText"))throw new IOException("Page failed to load");
+                        started=true;activity(5000);nextShot=nextCaptureFloor=0;repaint.set(true);
+                    }
+                    if(!detailMode&&!pushMode&&started&&System.nanoTime()>=nextStream){
+                        try{
+                            acknowledgments.clear();pushed.set(null);pushOverflow=false;
+                            page.call("Page.startScreencast",obj("format","jpeg","quality",81,"maxWidth",WIDTH,"maxHeight",HEIGHT,"everyNthFrame",1),1400);
+                            pushMode=true;pushStarted=System.nanoTime();awaitingPaint=0;
+                        }catch(IOException|TimeoutException|ExecutionException unavailable){nextStream=System.nanoTime()+8000*MS;}
                     }
                     int delta=pendingShot==null?wheel.getAndSet(0):0;
                     if(delta!=0&&started&&!closed){
@@ -350,7 +376,7 @@ final class GoogleView implements AutoCloseable {
                                 double width=layout.get("clientWidth").getAsDouble(),scale=visual.get("scale").getAsDouble();
                                 if(width>0&&Double.isFinite(width)&&Double.isFinite(scale)){
                                     double fit=Math.clamp(WIDTH/width,0.25,1.0);
-                                    if(!manualZoom&&scale>fit+0.05){
+                                    if(!manualZoom&&scale>fit+0.05&&fitAttempts++<2){
                                         page.call("Emulation.setPageScaleFactor",obj("pageScaleFactor",fit),1000);
                                         fitPending=true;scale=fit;repaint.set(true);
                                     }
@@ -387,8 +413,8 @@ final class GoogleView implements AutoCloseable {
                         // Ack traffic is not proof of a healthy decoded picture. Switch to periodic snapshots
                         // if interaction did not paint, or if an active video stream stopped sending frames.
                         if(started&&(awaitingPaint!=0&&now-awaitingPaint>900*MS||
-                                video&&now-Math.max(lastPaint,pushStarted)>1500*MS)){
-                            pushMode=false;
+                                video&&now-Math.max(lastPaint,pushStarted)>950*MS)){
+                            pushMode=false;nextStream=now+2500*MS;
                             try{page.call("Page.stopScreencast",obj(),700);}catch(IOException|ExecutionException|TimeoutException ignored){}
                             pushed.set(null);acknowledgments.clear();repaint.set(true);nextCaptureFloor=0;
                         }
@@ -407,6 +433,7 @@ final class GoogleView implements AutoCloseable {
                                 BufferedImage img=decode(bytes);
                                 if(img==null)throw new IOException("Invalid browser frame");
                                 publish(img,visualScale,shot.revision());lastCapture=bytes;
+                                if(!video){activity(1000);nextShot=Math.min(nextShot,System.nanoTime()+shotDelay*MS);}
                             }
                             missed=0;
                         }catch(IOException|TimeoutException|ExecutionException|IllegalArgumentException transientFailure){
@@ -426,7 +453,7 @@ final class GoogleView implements AutoCloseable {
                         long revision=generation.get();
                         var request=page.begin("Page.captureScreenshot",capture,1600);
                         pendingShot=new Shot(revision,now,request);
-                        int cadence=video?33:now<activeUntil?shotDelay:950;
+                        int cadence=video?33:now<activeUntil?shotDelay:400;
                         nextCaptureFloor=now+(video?33:45)*MS;
                         nextShot=now+cadence*MS;
                     }
@@ -899,6 +926,14 @@ final class GoogleView implements AutoCloseable {
             finally{busy=false;}
         });
     }
+    void openCurrent(Phone p){
+        if(busy||confirmClear||confirmRemember)return;
+        URI current=view==null?null:view.currentUrl();
+        String q=p.get("google.query").strip();
+        URI dest=!p.input.equals("google.query")&&BrowserLinks.valid(current)&&!challenge()?current:
+                q.isEmpty()?URI.create("https://www.google.com/"):searchUrl(q);
+        p.openWeb.accept(dest);
+    }
     void external(Phone p){
         if(!readyForSession()||confirmClear||confirmRemember)return;
         p.input="";
@@ -987,12 +1022,14 @@ final class GoogleView implements AutoCloseable {
             p.mid(remember(p)?"Cookies may persist; Clear erases session data.":"Remember is optional. Clear deletes saved data.",180,430,12,p.sub);
             if(!busy&&view!=null&&view.failed()&&last!=null)
                 p.button("Retry search",62,466,236,40,Display.BLUE,()->navigate(p,last));
-            if(!busy&&view==null)p.button("Open full-size browser",62,466,236,40,0x677789,()->external(p));
+            if(!busy&&view==null)p.button(BrowserLinks.label(),62,466,236,40,0x677789,()->openCurrent(p));
             if(!busy)p.button("Copy search link",62,518,236,39,0x526782,()->p.links.copy(p,searchLink(p)));
         }
         p.button(remember(p)?"Remember: On":"Remember: Off",4,592,112,29,remember(p)?0x287e5b:0x677789,()->toggle(p));
-        String fallback=busy?"Session busy":view!=null&&view.status().contains("human verification")?"Verify in browser":"Open in browser";
-        p.button(fallback,120,592,152,29,0x677789,()->external(p));
+        if(remember(p)||challenge()){
+            p.button("Verify",120,592,74,29,0x677789,()->external(p));
+            p.button(BrowserLinks.EDGE==null?"Browse":"Edge",198,592,74,29,0x677789,()->openCurrent(p));
+        }else p.button(BrowserLinks.label(),120,592,152,29,0x677789,()->openCurrent(p));
         p.button("Clear",276,592,80,29,0x677789,()->requestClear(p));
     }
     static void busyHint(Phone p,View view){

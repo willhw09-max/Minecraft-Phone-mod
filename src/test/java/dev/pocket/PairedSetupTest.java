@@ -56,7 +56,7 @@ public final class PairedSetupTest {
             var clipboard=new AtomicReference<>("");
             for(Phone p:List.of(a,b)){
                 p.copy=clipboard::set;p.clipboard=clipboard::get;
-                p.home();p.open("Wi-Fi");draw(p);
+                p.home();p.open("Wi-Fi");draw(p);tap(p,168,476);draw(p);
                 check(!p.networkUI.legacy&&!p.networkUI.hosting(),"Wi-Fi defaults to pairing");
                 check(p.album.get(PairSetup.key(p),"").isBlank(),"startup opt-in");
             }
@@ -94,6 +94,7 @@ public final class PairedSetupTest {
                 waitFor(a,a.networkUI::available,"stopped");
                 check(!a.net.online&&!a.networkUI.hosting()&&a.album.get(PairSetup.key(a),"").isEmpty(),"stop removes startup");
                 a.album.set(PairSetup.last(a),"192.168.1.34");
+                draw(a);if(a.hits.stream().anyMatch(h->h.box().getY()==455))tap(a,168,476);
                 tap(a,160,583);waitFor(a,a.networkUI::available,"reconnect scan");
                 a.networkUI.pairs.addresses(List.of("192.168.1.34"));tap(a,90,507);
                 check(!a.networkUI.hosting(),"reconnect also requires consent");

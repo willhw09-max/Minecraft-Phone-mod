@@ -20,7 +20,7 @@ final class Motion {
     static double ease(double t){return 1-Math.pow(1-Math.clamp(t,0,1),3);}
     private static boolean privateScreen(String name){
         if(AssistantUI.family(name))return true;
-        return switch(name){case "Lock","Notification Center","Passcode","Circle","Find My","AirDrop","Voice Memos","Files","Emoji","Game Center","Control Center","Camera","Webcam","Network","Wi-Fi","Call","Invite","People","Photo","Thread","Library","Attach","Photo Album","Photo Albums","Hidden Gate","Hide Gate","Hidden","Hidden Photo","Delete Hidden Photo","Delete Photo","Photo Share","Nearby Toss","Change Password","Snap","YouTube","Google"->true;default->false;};
+        return switch(name){case "Lock","Notification Center","Passcode","Circle","Find My","AirDrop","Voice Memos","Files","Emoji","Game Center","Control Center","Camera","Webcam","Network","Wi-Fi","Call","Invite","People","Photo","Thread","Library","Attach","Photo Album","Photo Albums","Hidden Gate","Hide Gate","Hidden","Hidden Photo","Delete Hidden Photo","Delete Photo","Photo Share","Nearby Toss","Change Password","Snap","YouTube","TikTok","Google"->true;default->false;};
     }
     void begin(Phone p,String next,boolean back){
         from=p.page;to=next;backwards=back;wasWide=p.wide();

@@ -30,7 +30,7 @@ public final class AssistantUITest {
             p.assistant.searcher=q->{searched.set(q);return new AssistantSearch.Result(List.of(new AssistantSearch.Hit("Server guide",URI.create("https://example.com/guide"),"Use available server commands.")),"",URI.create("https://www.google.com/search?q=test"));};
             AtomicReference<URI> opened=new AtomicReference<>();p.openWeb=opened::set;AtomicReference<String> copied=new AtomicReference<>();p.copy=copied::set;
             check(!p.installed("Assistant"),"optional app");
-            p.home();tap(p,60,580,"App Store");p.render();p.scroll(-4);tap(p,281,553,"App Store");check(p.installed("Assistant"),"GET Assistant");tap(p,281,553,"Assistant");
+            p.home();tap(p,60,580,"App Store");p.render();p.inputs.put("store.search","Assistant");tap(p,281,168,"App Store");check(p.installed("Assistant"),"GET Assistant");tap(p,281,168,"Assistant");
             p.type("How should I start?");p.key(257,false,"");wait(p,()->!p.assistant.running);
             check(fake.turns==1,"first model turn");check(contexts.get()==0&&searched.get()==null,"no game or web without opt-in");
             check(fake.transcript.getLast().content().equals("How should I start?"),"explicit input only");

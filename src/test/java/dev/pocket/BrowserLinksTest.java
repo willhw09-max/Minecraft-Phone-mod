@@ -69,7 +69,7 @@ public final class BrowserLinksTest {
             p.open("Google");p.inputs.put("google.query","test & links");tap(p,183,538);
             check(clip.get().equals(GoogleView.searchUrl("test & links").toASCIIString())&&!p.google.remember(p),"copy without changing dedicated Google settings");
             p.home();p.open("YouTube");p.inputs.put("youtube.query","phone & mod");
-            p.links.system=success;tap(p,245,606);settle(p);
+            p.links.system=p.links.edge=success;tap(p,245,606);settle(p);
             check(target.get().equals(YouTubeUI.searchUrl("phone & mod"))&&p.links.visible(),"YouTube route");
             p.shell.hide(p);check(!p.links.visible(),"hide clears link");
         }

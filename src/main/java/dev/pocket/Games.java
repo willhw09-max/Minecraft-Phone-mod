@@ -205,6 +205,18 @@ public final class Games {
     }
 
     public String friend="";
+    Runnable chooseRival;
+    Versus versus(String title){
+        int id=Arrays.asList(TITLES).indexOf(title);
+        return id>=0&&games[id] instanceof Versus v?v:null;
+    }
+    boolean expireInvites(long now,java.util.function.BiConsumer<String,String> send){
+        boolean expired=false;
+        for(Game item:games)if(item instanceof Versus v&&v.waiting&&v.until>0&&now>=v.until){
+            send.accept(v.peer,"QUIT:"+v.match);v.reset();expired=true;
+        }
+        return expired;
+    }
     private long networkEpoch=Long.MIN_VALUE;
     /** A game is scoped to the current relay and online peer, even while its app is in the background. */
     void checkPeers(boolean online,Set<String> present,long accountEpoch){
@@ -222,9 +234,10 @@ public final class Games {
         int local,turn;
         String match,peer,message,myReplay,theirReplay,parentRound,parentOffer;
         boolean waiting,leavingAfterAnimation;
+        long until;
         void reset(){
             super.reset();turn=local=1;match=peer=message=myReplay=theirReplay=parentRound=parentOffer="";
-            waiting=leavingAfterAnimation=false;
+            waiting=leavingAfterAnimation=false;until=0;
         }
         // Both players explicitly approve. A fresh ID for each round rejects late shots and moves.
         // A slow client may still be animating the final shot when the first request arrives.
@@ -276,12 +289,12 @@ public final class Games {
         void setupMatch(){}
         void invite(){
             if(remote()){leave();reset();return;}
-            if(friend==null||friend.isBlank()||publish==null){message="Pick a contact to play together";return;}
-            reset();peer=friend;match=Long.toUnsignedString(rnd.nextLong(),36);waiting=true;
+            if(friend==null||friend.isBlank()||publish==null){message="Pick a contact to play together";if(chooseRival!=null)chooseRival.run();return;}
+            reset();peer=friend;match=Long.toUnsignedString(rnd.nextLong(),36);waiting=true;until=System.currentTimeMillis()+60000;
             setupMatch();publish.accept("INVITE:"+TITLES[id]+":"+match);
         }
         String status(){return waiting?"Waiting for friend":turn==local?"Your turn":"Friend’s turn";}
-        void matchButton(Graphics2D g){button(g,505,7,49,29,remote()?"Leave":"Invite",SLATE);}
+        void matchButton(Graphics2D g){button(g,505,7,49,29,waiting?"Cancel":remote()?"Leave":"Invite",SLATE);}
         boolean inviteHit(int x,int y){
             if(w==640&&inside(x,y,505,7,49,29)){invite();ping(1);return true;}return false;
         }
@@ -294,12 +307,23 @@ public final class Games {
         static final double TURN_SECONDS=30;
         static final String[] SIGNALS={"Nice!","Ouch!","GG"};
         double clock,reacted,received;
-        int cursor;
+        int cursor,pings,scan;
+        boolean sonar;
+        boolean scanned(int i){return scan>=0&&Math.abs(scan/10-i/10)<=1&&Math.abs(scan%10-i%10)<=1;}
+        boolean inviteHit(int x,int y){
+            if(!remote()&&inside(x,y,269,7,97,30)){
+                if(wait<=0&&pings>0){
+                    sonar=!sonar;message="";note=sonar?"Tap a target to scan a 3 × 3 area":"Tap to fire";ping(1);
+                }
+                return true;
+            }
+            return super.inviteHit(x,y);
+        }
         String note,signal;
         void reset(){
             super.reset();accent=CYAN;wait=0;last=aim=-1;yours=theirs=17;moves=held=0;outAt=inAt=-1;
             note="Choose a target on the right";
-            cursor=44;clock=TURN_SECONDS;reacted=received=-10;signal="";
+            cursor=44;pings=2;scan=-1;sonar=false;clock=TURN_SECONDS;reacted=received=-10;signal="";
             for(int k=0;k<2;k++){Arrays.fill(shots[k],0);scatter(fleet[k],rnd);}
         }
         void setupMatch(){
@@ -402,8 +426,13 @@ public final class Games {
             }
             if(wait>0||!inside(x,y,373,68,220,220))return;
             int i=(x-373)/22+10*((y-68)/22);
+            if(!remote()&&sonar){
+                sonar=false;pings--;cursor=scan=i;int found=0;
+                for(int j=0;j<100;j++)if(scanned(j)&&shots[1][j]==0&&fleet[1][j]!=0)found++;
+                note="Sonar • "+found+" unhit hull tiles in gold";ping(2);return;
+            }
             if(shots[1][i]!=0){note="Already targeted";return;}
-            playing=true;moves++;aim=cursor=i;outAt=age;clock=TURN_SECONDS;
+            scan=-1;playing=true;moves++;aim=cursor=i;outAt=age;clock=TURN_SECONDS;
             boolean hit=fleet[1][i]!=0;shots[1][i]=hit?2:1;
             if(hit)theirs--;
             note=hit?(sunk(1,fleet[1][i])?"Ship sunk!":"Direct hit!"):"Splash!";
@@ -574,6 +603,7 @@ public final class Games {
                     int xx=x+i%10*22,yy=68+i/10*22,v=shots[k][i];
                     if(v==1){dot(g,xx+10,yy+10,4,0xa3d1e5);dot(g,xx+10,yy+10,2,0x26536e);}
                     if(v==2){dot(g,xx+10,yy+10,8,0xbd4030);line(g,xx+6,yy+6,xx+15,yy+15,3,GOLD);line(g,xx+15,yy+6,xx+6,yy+15,3,GOLD);}
+                    if(k==1&&scanned(i)){color(g,GOLD);g.setStroke(new BasicStroke(1));g.drawRect(xx,yy,20,20);}
                     if(i==(k==0?last:aim)){color(g,WHITE);g.setStroke(new BasicStroke(2));g.drawRect(xx+1,yy+1,19,19);}
                 }
                 splash(g,k,x,k==0?last:aim,age-(k==0?inAt:outAt));
@@ -593,6 +623,7 @@ public final class Games {
                 card(g,x,30,94,4,SLATE,4);
                 card(g,x,30,round(94*(side==0?yours:theirs)/17.),4,side==0?MINT:CORAL,4);
             }
+            if(!remote()&&!done)button(g,269,7,97,30,sonar?"Cancel":"Sonar  × "+pings,sonar?GOLD:pings>0?CYAN:SLATE);
             if(remote()&&!waiting&&!done){
                 boolean shooter=turn==local;
                 int color=shooter&&clock<=5?CORAL:CYAN;
@@ -624,7 +655,8 @@ public final class Games {
         final double[] x=new double[16],y=new double[16],vx=new double[16],vy=new double[16];
         final boolean[] on=new boolean[16];
         final int[][] holes={{46,70},{320,70},{594,70},{46,291},{320,291},{594,291}};
-        int strokes,left;
+        int strokes,left,drill;
+        final int[][] racks={{186,180,452,145},{130,96,375,220},{520,244,268,106},{423,180,170,217}};
         double mx,my;
         boolean aiming,moving,scratch,eight,legal;
         String note;
@@ -643,7 +675,9 @@ public final class Games {
         }
         boolean inviteHit(int a,int b){
             if(!remote()&&a>=421&&a<500){
-                reset();trick=true;left=1;Arrays.fill(on,false);on[0]=on[8]=true;x[8]=452;y[8]=145;
+                int next=trick?(drill+1)%racks.length:0;
+                reset();trick=true;drill=next;left=1;Arrays.fill(on,false);on[0]=on[8]=true;
+                x[0]=racks[drill][0];y[0]=racks[drill][1];x[8]=racks[drill][2];y[8]=racks[drill][3];
                 note="Bank challenge • hit a rail before sinking the 8";return true;
             }
             return super.inviteHit(a,b);
@@ -772,7 +806,7 @@ public final class Games {
                 if(eight){
                     boolean legalWin=legal&&clean&&(!trick||bank);
                     boolean won=remote()?legalWin==(turn==local):legalWin;
-                    String result=remote()?(won?"You won!":"Match lost"):legalWin?"Table cleared":(scratch?"Scratch on the 8":"8 ball too early");
+                    String result=remote()?(won?"You won!":"Match lost"):legalWin?(trick?"Bank cleared!":"Table cleared"):trick&&!bank?"No bank":(scratch?"Scratch on the 8":"8 ball too early");
                     finish(result,won);return;
                 }
                 if(remote()){
@@ -832,8 +866,8 @@ public final class Games {
             }
         }
         void draw(Graphics2D g){
-            String phase=remote()?(moving?(myStroke?"Your shot":"Their shot"):status()):"PRACTICE";
-            text(g,phase+"     "+strokes+" shots     "+left+" left",remote()?327:300,29,12,GOLD);if(!remote())button(g,421,7,74,29,"Bank",SLATE);
+            String phase=remote()?(moving?(myStroke?"Your shot":"Their shot"):status()):trick?"BANK "+(drill+1)+"/4":"PRACTICE";
+            text(g,phase+"     "+strokes+" shots     "+left+" left",remote()?327:300,29,12,GOLD);if(!remote())button(g,421,7,74,29,trick?"Next bank":"Bank",SLATE);
             matchButton(g);
             card(g,25,49,590,263,0x513127,30);card(g,29,52,582,254,0xa4653f,24);
             card(g,37,61,566,239,0x095242,18);rect(g,46,70,548,221,0x0b8364);
@@ -914,74 +948,121 @@ public final class Games {
     /** Distances are in track blocks, measured forward from the runner.
      * All surfaces and the shadow share the same ground-plane projection. */
     final class Runner extends Arcade {
-        static final int TOKEN=0, GATE=1, TRAIN=2;
-        static final double WIDTH=2.52, TRUCK=6.6;
+        static final int TOKEN=0,GATE=1,TRAIN=2,MAGNET=3,BEAM=4,RAMP=5,ROOF=6,ROCKET=7,AIR=8;
+        static final double WIDTH=2.52,TRUCK=8.4,SLOPE=4.8,DECK=3.0;
+        static final int CHARGE=24;
         record Prop(int kind,int lane,double position,int color){}
         final ArrayList<Prop> props=new ArrayList<>();
-        final int[] reds={0xcc493c,0x296ba4,0x7260be};
-        final int[] shades={0x712c32,0x1e395c,0x433b71};
+        final int[] reds={0xe1483a,0x148bc1,0x8362d3};
+        final int[] shades={0x872535,0x19496a,0x433b71};
         double lane,velocity,jump,dist,speed,nextWave,retry,grace,pop,landed,buffer,camera,bob;
         int target,collected,wave,multiplier,bonus;
-        boolean used;
-        double magnet;
-        int skin,mission,biome;
+        boolean used,swiping;
+        double magnet,duck,deck,lift,flight,board,notice,chainTime,shake;
+        int skin,mission,biome,charge,chain,peak,points,touchX,touchY,route;
+        String toast,reason;
+        final String[] missions={"Collect 10 coins","Run 100 m","Collect 40 coins","Run 250 m","Collect 80 coins","Run 500 m","Missions cleared"};
+        final String[] zones={"Copper City","Mesa Junction","Ice Harbor"};
         final int[] jackets={0x359c96,0xe85745,0xe59427,0x8567cf};
         final String[] outfits={"Jade","Red","Honey","Lilac"};
         double distance(Prop p){
             double base=p.position-dist;
-            return p.kind==TRAIN&&p.position>48&&p.color==0?base-clamp((36-base)*.17,0,6):base;
+            return p.kind==TRAIN&&p.position>48&&p.color==0?base-clamp((34-base)*.20,0,6):base;
         }
         void finish(String title,boolean win){
             if(done)return;
-            int extra=mission*10;
-            stat("railBank",stat("railBank")+collected+extra);
+            stat("railBank",stat("railBank")+collected+mission*10);
             super.finish(title,win);
         }
         void reset(){
-            magnet=0;mission=biome=0;skin=clamp(stat("railSkin"),0,3);
-            super.reset();accent=GOLD;target=collected=wave=bonus=0;multiplier=1;
+            super.reset();accent=GOLD;skin=clamp(stat("railSkin"),0,3);
+            mission=biome=target=collected=wave=bonus=charge=chain=peak=points=route=0;
+            multiplier=1;toast=reason="";
             lane=jump=velocity=dist=retry=grace=pop=landed=buffer=camera=bob=0;
-            speed=9;used=false;nextWave=17;props.clear();
+            magnet=duck=deck=lift=flight=board=notice=chainTime=shake=0;
+            speed=9;used=swiping=false;nextWave=17;props.clear();
             for(int n=0;n<5;n++)props.add(new Prop(TOKEN,0,4+2.55*n,0));
             stock();
         }
+        void add(int type,int track,double offset,int style){
+            props.add(new Prop(type,track,nextWave+offset,style));
+        }
+        // Routes move at most one lane each beat. A red express can only enter
+        // on a side track, and never on the previous beat's exit lane.
         void stock(){
-            while(nextWave<dist+69){
-                int safe=wave<2?0:rnd.nextInt(3)-1;
-                int c=(wave+1)%3;
-                if(wave==0||wave%4==3){
-                    for(int l=-1;l<=1;l++)if(l!=safe)props.add(new Prop(TRAIN,l,nextWave,l<safe?0:c));
-                }else if(wave%4==1){
-                    props.add(new Prop(GATE,safe,nextWave,0));
-                    if(wave>1)props.add(new Prop(TRAIN,safe==1?-1:safe+1,nextWave,c));
-                }else{
-                    props.add(new Prop(TRAIN,safe==1?0:1,nextWave,c));
-                    props.add(new Prop(GATE,safe==-1?0:-1,nextWave,0));
+            while(nextWave<dist+66){
+                int previous=route;
+                if(wave>4){
+                    if(route!=0)route=0;
+                    else route=rnd.nextBoolean()?1:-1;
                 }
-                for(int i=0;i<5;i++)props.add(new Prop(TOKEN,safe,nextWave+i*2.45,0));
-                if(wave%4==1)props.add(new Prop(3,safe,nextWave-4,0));
-                nextWave+=Math.max(14.2,17-wave*.14);wave++;
+                int a=route==1?0:1,b=route==-1?0:-1,c=1+wave%2;
+                if(rnd.nextBoolean()){int swap=a;a=b;b=swap;}
+                int pattern=wave<6?new int[]{0,1,2,3,4,0}[wave]:
+                        wave%7==6?3:wave%7==0?4:new int[]{0,1,2,5}[rnd.nextInt(4)];
+                if(pattern==4){route=previous;b=route==0?-1:0;a=-route-b;}
+                if(pattern==3){
+                    add(RAMP,route,0,c);
+                    add(TRAIN,a,1,1);add(TRAIN,b,1,2);
+                    for(int i=0;i<6;i++)add(ROOF,route,1+i*2.16,i<2?i+1:0);
+                }else if(pattern==4){
+                    // A second rooftop across a jumpable gap. The ground route is open.
+                    add(TRAIN,route,0,c);add(GATE,a,2,0);
+                    for(int i=0;i<4;i++)add(ROOF,route,.6+i*2.15,0);
+                    for(int i=0;i<4;i++)add(TOKEN,b,1+i*2.5,0);
+                    route=b;
+                }else{
+                    if(pattern==0||pattern==5||wave==2){
+                        add(TRAIN,a,0,a==previous||wave<4?1:0);
+                        add(TRAIN,b,0,2);
+                    }else{
+                        add(TRAIN,a,0,a==previous||wave<4?c:0);
+                        add(wave%2==0?GATE:BEAM,b,0,0);
+                    }
+                    int hurdle=pattern==2||pattern==5&&wave%3==0?BEAM:GATE;
+                    if(pattern!=0)add(hurdle,route,0,0);
+                    if(wave==1||wave%11==9)add(MAGNET,route,wave==1?4:-5.8,0);
+                    else if(wave>5&&wave%11==8)add(ROCKET,route,4,0);
+                    for(int i=0;i<6;i++)if(i!=3||wave!=1&&wave%11!=8)add(TOKEN,route,-3+i*2.52,
+                            pattern!=0&&hurdle==GATE&&i<3?i+1:0);
+                }
+                nextWave+=wave==0?17:wave==1?16:wave==2?16:pattern==3?16.8:Math.max(15.7,18-wave*.06);
+                wave++;
             }
         }
+        void cue(String s){toast=s;notice=1.12;}
         void move(int k){
             if(retry>0)return;
             if(!playing){playing=true;ping(1);return;}
-            if(k==0)buffer=.13;
-            else{
+            if(k==0){if(flight<=0){buffer=.14;duck=0;}}
+            else if(k==2){
+                if(flight>0)return;
+                if(duck>.40&&charge>=CHARGE){boost();return;}
+                buffer=0;duck=.69;if(jump>deck)velocity=-16;ping(1);
+            }else{
                 int prev=target;target=clamp(target+k,-1,1);
                 if(prev!=target)ping(1);
             }
         }
+        void boost(){
+            if(charge<CHARGE||board>0||flight>0||!playing||retry>0)return;
+            charge=0;board=9;cue("Flux board  •  2× points");ping(2);
+        }
         void recover(boolean spend){
+            swiping=false;
             if(spend&&collected>=5){
                 retry=0;grace=2.2;used=true;collected-=5;ping(2);
             }else{retry=0;finish("Run complete",false);}
         }
         void key(int k){
             if(retry>0){if(k==32||k==257)recover(true);else if(k==83||k==264)recover(false);return;}
-            switch(k){case 263,65 ->move(-1);case 262,68 ->move(1);case 32,265,87,257 ->move(0);}
+            switch(k){
+                case 263,65 ->move(-1);case 262,68 ->move(1);
+                case 32,265,87,257 ->move(0);case 83,264 ->move(2);case 66 ->boost();
+            }
         }
         void click(int x,int y,int b){
+            swiping=false;
             if(retry>0){
                 if(inside(x,y,75,297,210,46))recover(true);
                 else if(inside(x,y,75,358,210,39))recover(false);
@@ -995,39 +1076,127 @@ public final class Games {
                 }
                 skin=pick;stat("railSkin",skin);ping(2);return;
             }
-            move(x<125?-1:x>235?1:0);
+            if(!playing){move(0);return;}
+            if(b==1){move(2);return;}
+            if(y>=555){
+                if(x<72)move(-1);else if(x<144)move(0);else if(x<216)boost();
+                else if(x<288)move(2);else move(1);
+                return;
+            }
+            touchX=x;touchY=y;swiping=true;
+        }
+        void drag(int x,int y){
+            if(!swiping)return;
+            int dx=x-touchX,dy=y-touchY;
+            if(Math.max(Math.abs(dx),Math.abs(dy))<19)return;
+            swiping=false;
+            move(Math.abs(dx)>Math.abs(dy)?(dx<0?-1:1):(dy<0?0:2));
+        }
+        void release(int x,int y){
+            drag(x,y);
+            if(swiping)move(touchX<120?-1:touchX>=240?1:0);
+            swiping=false;
+        }
+        void reward(int value){
+            points=value*multiplier*(board>0?2:1);
+            bonus+=points;pop=.30;ping(2);
+        }
+        void take(){
+            collected++;chain++;chainTime=1.3;peak=Math.max(peak,chain);
+            if(charge<CHARGE&&++charge==CHARGE)cue("Board ready  •  B");
+            reward(chain%10==0?30:5);
+        }
+        void hit(int type){
+            if(grace>0||flight>0)return;
+            shake=.22;chain=0;swiping=false;
+            if(board>0){board=0;grace=1.35;cue("Board saved you!");ping(3);return;}
+            reason=type==GATE?"Jump over red stripes":type==BEAM?"Roll under blue signs":"Dodge trains or take a ramp";
+            if(!used&&collected>=5){retry=4;ping(3);}else finish("Run complete",false);
+        }
+        double height(Prop p,double z){
+            if(p.kind==AIR)return 5.6;
+            if(p.kind==ROOF)return p.color==1?1.48:p.color==2?2.84:DECK+.85;
+            return switch(p.color){case 1->1.36;case 2->2.14;case 3->1.78;default->.91;};
         }
         void step(double dt){
             if(!playing)return;
             if(retry>0){retry-=dt;if(retry<=0)recover(false);return;}
             pop=Math.max(0,pop-dt);landed=Math.max(0,landed-dt);grace=Math.max(0,grace-dt);
-            lane+=clamp((target-lane)*18,-7,7)*dt;
-            camera+=(lane*.58-camera)*Math.min(1,dt*7);
-            if(buffer>0&&jump<=0){velocity=7.8;buffer=0;ping(1);}
-            buffer-=dt;
-            if(jump>0||velocity>0){
-                velocity-=20*dt;jump+=dt*velocity;
-                if(jump<=0){jump=velocity=0;landed=.16;}
-            }
-            speed=Math.min(16,9+dist*.014);dist+=dt*speed;
-            multiplier=Math.min(5,1+(int)(dist/100));
-            biome=((int)dist/100)%3;magnet=Math.max(0,magnet-dt);
-            if(mission==0&&collected>=10||mission==1&&dist>=100||mission==2&&collected>=40){mission++;ping(2);}
-            bob=.04*Math.sin(dist*3.4)+jump*.18;
+            duck=Math.max(0,duck-dt);magnet=Math.max(0,magnet-dt);board=Math.max(0,board-dt);
+            notice=Math.max(0,notice-dt);shake=Math.max(0,shake-dt);
+            if((chainTime-=dt)<=0)chain=0;
+            lane+=clamp((target-lane)*25,-9,9)*dt;
+            camera+=(lane*.61-camera)*Math.min(1,dt*10);
+            speed=Math.min(19,9+dist*.016);dist+=dt*speed;
+            multiplier=Math.min(5,1+(int)(dist/100));biome=((int)dist/160)%3;
             stock();
+            double floor=0;
+            for(Prop p:props){
+                if(Math.abs(lane-p.lane)>.54)continue;
+                double z=distance(p);
+                if(p.kind==RAMP&&z<=0&&z>=-SLOPE-TRUCK){
+                    double surface=DECK*Math.min(1,-z/SLOPE);
+                    if(jump>=surface-.33)floor=Math.max(floor,surface);
+                }
+                if(p.kind==TRAIN&&z<=.32&&z>=-TRUCK&&jump>=DECK-.22)floor=DECK;
+            }
+            boolean grounded=jump<=deck+.001&&velocity==0;
+            deck=floor;
+            if(flight>0){
+                flight=Math.max(0,flight-dt);jump=Math.min(4.75,jump+dt*15);velocity=0;
+                if(flight==0)grace=Math.max(grace,1.5);
+            }else{
+                if(buffer>0&&grounded){velocity=8.7;buffer=0;ping(1);}
+                buffer=Math.max(0,buffer-dt);
+                velocity-=22*dt;jump+=dt*velocity;
+                if(jump<=deck){
+                    if(velocity< -3)landed=.14;
+                    jump=deck;velocity=0;
+                }
+            }
+            lift+=(Math.min(jump,Math.max(deck,flight>0?4.75:jump-1.5))-lift)*Math.min(1,dt*8);
+            bob=.025*Math.sin(dist*3.4)+jump*.18+lift*.65;
+            if(mission==0&&collected>=10||mission==1&&dist>=100||mission==2&&collected>=40||
+                    mission==3&&dist>=250||mission==4&&collected>=80||mission==5&&dist>=500){
+                mission++;if(mission%3==0)grace=Math.max(grace,5);ping(2);
+            }
+            boolean launch=false;
             for(var it=props.iterator();it.hasNext();){
                 Prop p=it.next();double z=distance(p);
-                if(z<(p.kind==TRAIN?-TRUCK-3:-3)){it.remove();continue;}
-                if(p.kind==TOKEN&&magnet>0&&z<4&&z>-.42){
-                    it.remove();collected++;bonus+=5*multiplier;pop=.32;ping(2);continue;
+                if(z<(p.kind==TRAIN?-TRUCK-2:p.kind==RAMP?-SLOPE-TRUCK-2:-2)){it.remove();continue;}
+                boolean same=Math.abs(lane-p.lane)<.51;
+                if(p.kind==TOKEN||p.kind==ROOF||p.kind==AIR){
+                    if(z>-.45&&((same&&z<.46&&Math.abs(height(p,z)-jump-.9)<1.65)
+                            ||magnet>0&&z<3.3&&p.kind!=AIR&&flight==0)){
+                        it.remove();take();
+                    }
+                    continue;
                 }
-                if(Math.abs(lane-p.lane)>.53||z>.43)continue;
-                if(p.kind==3){if(z>-.42){it.remove();magnet=7;ping(2);}continue;}
-                if(p.kind==TOKEN){
-                    if(z>-.42){it.remove();collected++;bonus+=5*multiplier;pop=.32;ping(2);}
-                }else if(grace==0&&((p.kind==TRAIN&&z>-TRUCK-.28)||(p.kind==GATE&&z>-.26&&jump<.82))){
-                    if(!used&&collected>=5){retry=4;ping(3);}else finish("Run complete",false);
-                    return;
+                if(!same||z>.36||flight>0)continue;
+                if(p.kind==MAGNET||p.kind==ROCKET){
+                    if(z<-.44||jump>2.3)continue;
+                    it.remove();ping(2);
+                    if(p.kind==MAGNET){magnet=6;cue("Coin magnet");}
+                    else{launch=true;flight=5;duck=buffer=0;cue("Sky rush!");}
+                    continue;
+                }
+                if(p.kind==GATE||p.kind==BEAM){
+                    if(z<-.35)continue;
+                    if(p.kind==GATE?jump<.79:duck<=0||jump>.25){
+                        hit(p.kind);if(done||retry>0)return;
+                    }else if(z<=0){
+                        it.remove();reward(15);
+                    }
+                }else if(p.kind==TRAIN&&z>=-TRUCK&&jump<DECK-.22||
+                        p.kind==RAMP&&z>=-SLOPE-TRUCK&&jump<Math.min(DECK,-z*DECK/SLOPE)-.33){
+                    hit(TRAIN);if(done||retry>0)return;
+                }
+            }
+            if(launch){
+                double path=speed*4.65;
+                for(int n=0;6+n*1.84<path;n++){
+                    int track=n<4?target:new int[]{1,0,-1,0}[(n/4)%4];
+                    props.add(new Prop(AIR,track,dist+6+n*1.84,0));
                 }
             }
             score=(int)dist+bonus;
@@ -1058,29 +1227,23 @@ public final class Games {
             return r<<16|green<<8|b;
         }
         void landscape(Graphics2D g){
-            double evening=clamp((100-Math.abs(100-dist%200)-62)/28,0,1);
-            gradient(g,0,45,360,170,mix(0x5da2e6,0x7b659c,evening),mix(0xfff0ce,0xffb074,evening));
-            rect(g,274,104,35,35,0xffe395);rect(g,278,108,27,27,0xfff0ae);
-            for(int i=0;i<5;i++)cloud(g,round((i*131+640-age*3%640)%640)-115,105+i%3*25,4);
+            int sky=biome==0?0x389fe9:biome==1?0x9c5586:0x263e82;
+            int sand=biome==0?0xffefbf:biome==1?0xffb066:0x64d0eb;
+            gradient(g,0,45,360,175,sky,sand);
+            rect(g,266,128,35,35,0xffdc81);rect(g,270,132,27,27,0xfff4bc);
+            for(int i=0;i<4;i++)cloud(g,round((i*139+640-age*3%640)%640)-115,124+i%3*19,3);
             for(int k=0;k<2;k++)for(int i=-2;i<20;i++){
                 int x=i*22-round(camera*(k+1)*8);
-                int y=161+16*k+round(12*Math.sin(i*.76+k*2))+Math.floorMod(7*i,15);
-                rect(g,x,y,23,232-y,k==0?0x7ca7b6:0x4f8987);
-                if(k==0&&y<159)rect(g,x,y,22,5,0xdfebde);
+                int y=154+20*k+round(13*Math.sin(i*.76+k*2))+Math.floorMod(7*i,15);
+                int wall=mix(sky,sand,k==0?.53:.30);
+                rect(g,x,y,23,239-y,wall);
+                rect(g,x+3,y-5,13,6,wall);
+                for(int v=0;v<4;v++)rect(g,x+4,y+5+v*8,12,3,sand);
             }
-            gradient(g,0,211,360,440,mix(0x80b468,0xb68d47,evening),mix(0x2a6744,0x83663e,evening));
-            int grass=mix(0x8ab968,0xd3ac5d,evening);
-            for(int n=0;n<37;n++){
-                int i=n+(int)dist;
-                double z=i-dist,a=4.03+((i*17)%13)*.46;
-                if(z<0)continue;
-                surface(g,a,0,z,.92,.55,grass);
-                surface(g,-a-.64,0,z,.64,.7,grass);
-                if(i%4==1){
-                    double x=(i%8==1?1:-1)*4.6;
-                    panel(g,x,0,z,.07,.48,0x2f6a3d);
-                    panel(g,x-.13,.39,z,.35,.22,i%8==1?0xff7755:0xffdc75);
-                }
+            gradient(g,0,211,360,440,biome==1?0xec9958:0x6697ac,0x263755);
+            for(int s=-1;s<=1;s+=2){
+                surface(g,s<0?-12:3.88,0,-3,8.12,92,biome==2?0xcce6fa:0x9e9aaa);
+                surface(g,s<0?-4.17:3.88,.14,-3,.29,92,0xffd162);
             }
             surface(g,-3.89,0,-3,7.78,92,0x787277);
             for(int l=-1;l<=1;l++)surface(g,l*WIDTH-1.12,.01,-3,2.24,92,0x4e4955);
@@ -1100,32 +1263,46 @@ public final class Games {
                 surface(g,a-.066,.12,-3,.132,92,0xb1b3b9);
                 surface(g,a-.064,.13,-3,.045,92,0xf7e7c6);
             }
-            int leaves=mix(0x357d4a,0xb76034,evening);
-            int tips=mix(0x81bd55,0xe49c48,evening);
-            int deep=mix(0x23634c,0x8d4631,evening);
-            int shade=mix(0x1e5845,0x663e38,evening);
-            int pixel=mix(0x5d9c45,0xd67b3c,evening);
-            for(int side=-1;side<=1;side+=2)for(int n=11;n>=0;n--){
-                int j=(int)(dist/6)+n;
-                double z=j*6-dist+(side==1?2.5:0);
-                if(z< -1)continue;
-                double x=side*(5.4+.75*(j%3));
-                surface(g,x-1.3,0,z-.5,2.62,1.84,shade);
-                box(g,x-.28,0,z,.56,3,.56,0x814935,0x573127,0xa97148);
-                for(int k=0;k<3;k++){
-                    double r=1.55-.38*k;
-                    double h=1.1+k*1.15;
-                    box(g,x-r,h,z-r,2*r,1.45,2*r,k==0?deep:leaves,shade,tips);
-                    panel(g,x-r*.85,h+.95,z-r,.56,.42,pixel);
-                    panel(g,x+r*.3,h+.25,z-r,.28,.49,shade);
-                    surface(g,x-r*.65,h+1.45,z-r*.55,r*.48,r*.61,pixel);
-                    surface(g,x+.11,h+1.45,z+r*.11,r*.53,r*.65,leaves);
+            // Distant blocks, lit shopfronts and platforms pass at different depths.
+            for(int side=-1;side<=1;side+=2)for(int n=9;n>=0;n--){
+                int j=(int)(dist/7)+n;
+                double z=j*7-dist+(side==1?3:0);
+                if(z< -4)continue;
+                int index=Math.floorMod(j+side+biome,4);
+                int base=switch(index){case 0->0xb95c41;case 1->0x388898;case 2->0xe59649;default->0x735394;};
+                if(biome==2)base=mix(base,0x284585,.49);
+                int dark=mix(base,0x171731,.49),trim=biome==2?0xa4f6ff:0xffedc0;
+                double x=side<0?-9.35:5.35,h=4.6+index*1.25,edge=side*5.35;
+                if(j%5!=1){
+                    box(g,x,0,z,4,h,5.8,base,dark,trim);
+                    box(g,x-.06,h-.1,z-.12,4.12,.21,6,trim,trim,trim);
+                    for(int k=0;k<index+1;k++){
+                        double y=2.84+k*1.25;
+                        for(int v=0;v<3;v++){
+                            double a=z+.55+v*1.79;
+                            int pane=(j+k+v)%3==0?0xffce68:0x244368;
+                            panel(g,x+.34+v*1.17,y,z,.82,.84,pane);
+                            panel(g,x+.34+v*1.17,y+.64,z,.82,.2,trim);
+                            poly(g,pane,sx(edge,a),sy(y,a),sx(edge,a+1.25),sy(y,a+1.25),
+                                sx(edge,a+1.25),sy(y+.83,a+1.25),sx(edge,a),sy(y+.83,a));
+                        }
+                    }
+                    box(g,x,0,z-.1,4,2.23,5.9,dark,0x1c3546,base);
+                    for(int k=0;k<6;k++)
+                        box(g,side<0?edge-.06:edge-.82,2.22,z+k*.94,.88,.29,.94,k%2==0?trim:base,k%2==0?trim:base,k%2==0?trim:base);
+                }else{
+                    box(g,edge-.2,0,z,.4,3,.4,0x774431,0x50332a,0xc4813b);
+                    box(g,edge-1.05,2.1,z-1,2.1,1.8,2.1,0x4ba267,0x227267,biome==2?WHITE:0x91cc55);
+                    box(g,edge-.73,3.65,z-.7,1.46,1.1,1.55,0x69b34a,0x359160,biome==2?WHITE:0xaedf65);
                 }
-                if(j%2==0){
-                    double p=side*4.15;
-                    box(g,p-.11,0,z,.22,3,.22,0x443b42,0x1b2532,0x95795a);
-                    box(g,p-.24,2.75,z-.1,.48,.59,.48,0xffbc58,0xa97136,0x464253);
-                    panel(g,p-.14,2.87,z-.11,.28,.35,0xfff7be);
+                double p=side*4.27;
+                box(g,p-.09,0,z,.18,3.8,.2,0x314153,0x142638,0x96bad0);
+                box(g,p-.23,3.43,z-.1,.46,.59,.48,0xffac39,0xa97136,0x464253);
+                panel(g,p-.15,3.5,z-.11,.3,.41,0xfff7be);
+                if(j%3==0){
+                    panel(g,p-.27,1,z,.54,1.27,0x173347);
+                    panel(g,p-.17,1.17,z,.34,.38,0x25ffd1);
+                    panel(g,p-.17,1.75,z,.34,.38,0xaf545a);
                 }
             }
         }
@@ -1133,7 +1310,7 @@ public final class Games {
             double x=p.lane*WIDTH;
             int base=reds[p.color],shade=shades[p.color];
             box(g,x-1.04,.24,z,2.08,2.74,TRUCK,base,shade,0x96a5ae);
-            for(int i=0;i<5;i++){
+            for(int i=0;i<6;i++){
                 double a=z+.32+i*1.24,edge=x+(x>camera*WIDTH?-1.04:1.04);
                 poly(g,0x5c9aba,sx(edge,a),sy(2.45,a),sx(edge,a+.9),sy(2.45,a+.9),
                     sx(edge,a+.9),sy(1.78,a+.9),sx(edge,a),sy(1.78,a));
@@ -1156,43 +1333,113 @@ public final class Games {
                 for(int n=0;n<3;n++)panel(g,x+s*(.14+.3*n)-.11,.37,z,.22,.21,GOLD);
             }
         }
+        void ramp(Graphics2D g,Prop p,double z){
+            double x=p.lane*WIDTH;
+            train(g,p,z+SLOPE);
+            for(int side=-1;side<=1;side+=2){
+                double a=x+side*1.01;
+                poly(g,0x563944,sx(a,z),sy(0,z),sx(a,z+SLOPE),sy(0,z+SLOPE),
+                    sx(a,z+SLOPE),sy(DECK,z+SLOPE));
+            }
+            for(int i=11;i>=0;i--){
+                double u=z+i*.4,v=u+.4;
+                int y1=sy(i*.25,u),y2=sy((i+1)*.25,v);
+                poly(g,i%2==0?0x187765:0x20977c,sx(x-1,u),y1,sx(x+1,u),y1,sx(x+1,v),y2,sx(x-1,v),y2);
+                for(int s=-1;s<=1;s+=2){
+                    poly(g,MINT,sx(x+s,u),y1,sx(x+s*.85,u),y1,sx(x+s*.85,v),y2,sx(x+s,v),y2);
+                    if(i%3==1)poly(g,0xffef93,sx(x+s*.68,u),y1,sx(x+s*.68,v),y2,
+                            sx(x,v+.42),sy((i+2)*.25,v+.42),sx(x,v),y2);
+                }
+            }
+        }
         void prop(Graphics2D g,Prop p){
             double z=distance(p),x=WIDTH*p.lane;
-            if(z< -2.7&&p.kind!=TRAIN)return;
+            if(z>48)return;
+            if(p.kind==RAMP){ramp(g,p,z);return;}
             if(p.kind==TRAIN){train(g,p,z);return;}
-            if(p.kind==3){
-                int a=sx(x,z),b=sy(1.1,z),s=Math.max(5,round(scale(z)*.38));
-                dot(g,a,b,s,PURPLE);text(g,"U",a,b+s/2,s+2,WHITE);return;
+            if(z< -1.85||z<-.38&&(p.kind==GATE||p.kind==BEAM))return;
+            if(p.kind==MAGNET||p.kind==ROCKET){
+                int a=sx(x,z),b=sy(1.19+.11*Math.sin(age*5),z),s=Math.max(5,round(scale(z)*.52));
+                dot(g,a,b,s+2,INK);dot(g,a,b,s,p.kind==MAGNET?0x813ada:0x018888);
+                if(p.kind==MAGNET){
+                    line(g,a-s/3,b-s/3,a-s/3,b+s/3,s/3+1,WHITE);
+                    line(g,a+s/3,b-s/3,a+s/3,b+s/3,s/3+1,WHITE);
+                    line(g,a-s/3,b+s/3,a+s/3,b+s/3,s/3+1,WHITE);
+                    rect(g,a-s/2,b-s/2,s/3,s/3,GOLD);rect(g,a+s/6,b-s/2,s/3,s/3,GOLD);
+                }else{
+                    poly(g,WHITE,a,b-s*3/4,a+s/2,b+s/3,a,b,a-s/2,b+s/3);
+                    rect(g,a-s/6,b+s/5,s/3,s/2,GOLD);
+                }
+                star(g,a+s,b-s,Math.max(2,s/4),WHITE);return;
             }
-            if(p.kind==GATE){
-                for(int s:new int[]{-1,1})box(g,x+s*.79-.09,0,z,.18,1.05,.25,0x784134,0x552230,0xf9ad66);
-                box(g,x-1,.46,z-.06,2,.47,.23,0xe44742,0x932531,0xff9060);
-                for(int i=0;i<4;i++)panel(g,x-.96+i*.5,.46,z-.06,.23,.47,0xfff1e6);
+            if(p.kind==BEAM||p.kind==GATE){
+                boolean low=p.kind==GATE;
+                double top=low?.96:2.63,bottom=low?.32:1.14;
+                for(int s=-1;s<=1;s+=2){
+                    box(g,x+s*.91-.09,0,z,.18,top,.25,0x384050,INK,0x8598a7);
+                    box(g,x+s*.91-.15,0,z-.06,.3,.18,.38,INK,SLATE,0xffbe45);
+                }
+                box(g,x-1.06,bottom,z-.06,2.12,top-bottom,.27,low?0xe02d35:0x176de9,0x202e50,WHITE);
+                if(low){
+                    for(int i=0;i<4;i++)panel(g,x-.96+i*.5,.32,z-.06,.23,.64,0xfff1e6);
+                }else{
+                    for(int n=-1;n<=1;n++){
+                        double a=x+n*.64;
+                        for(int s=-1;s<=1;s+=2)
+                            poly(g,WHITE,sx(a+s*.26,z),sy(2.31,z),sx(a,z),sy(1.88,z),sx(a,z),sy(1.49,z),sx(a+s*.26,z),sy(1.92,z));
+                    }
+                    panel(g,x-1.06,1.14,z,2.12,.11,CYAN);
+                }
                 return;
             }
-            double r=scale(z)*.32;
-            int a=sx(x,z),b=sy(.96+.085*Math.sin(age*6+p.position),z);
-            int h=round(r),w=Math.max(2,round(r*(.2+.8*Math.abs(Math.cos(age*4+p.position*.3)))));
+            double y=height(p,z)+.075*Math.sin(age*6+p.position);
+            if(magnet>0&&z>0&&z<6&&p.kind!=AIR&&flight<=0){
+                double pull=clamp((6-z)/2.8,0,1);
+                x+=(lane*WIDTH-x)*pull;y+=(jump+1-y)*pull;
+            }
+            double r=scale(z)*.33;
+            int a=sx(x,z),b=sy(y,z);
+            int h=round(r),w=Math.max(2,round(r*(.38+.62*Math.abs(Math.cos(age*4+p.position*.3)))));
             rect(g,a-w,b-h/2,2*w,round(r*1.4),0xb64f22);
             rect(g,a-w,b-h*2/3,2*w,4*h/3,GOLD);
             rect(g,a-w/2,b-h,w,2*h,0xffdf49);
             rect(g,a-w/3,b-h*2/3,Math.max(1,w/2),h,0xffffba);
         }
         void runner(Graphics2D g){
-            double x=lane*WIDTH,run=jump>0?.84:Math.sin(dist*1.64),swing=playing?run:0;
-            double y=.09+jump+(playing?.073*Math.abs(run):.05*Math.sin(age*3))-landed*.62;
-            int ground=sy(.09,0),l=sx(x,0),width=round(36-jump*6);
+            boolean airborne=jump>deck+.02;
+            double x=lane*WIDTH,run=airborne?.84:Math.sin(dist*1.64),swing=playing&&board==0?run:0;
+            double y=.09+jump+(board>0?.24+.04*Math.sin(age*12):playing?.073*Math.abs(run):.05*Math.sin(age*3))-landed*.62;
+            int ground=sy(deck+.09,0),l=sx(x,0),width=round(33-(jump-deck)*3);
             g.setColor(new Color(15,13,24,143));g.fillOval(l-width,ground-9,2*width,16);
-            if(landed>0||playing&&jump==0){
+            if(landed>0||playing&&!airborne){
                 for(int k=0;k<8;k++){
                     double t=(dist*.52+k/8.0)%1;
-                    int q=round(t*9)+1;
-                    rect(g,l+(k%2==0?-1:1)*round(12+33*t),ground+round(18*t)-q,q,q,0x97847c);
+                    int q=round(t*8)+1;
+                    rect(g,l+(k%2==0?-1:1)*round(12+33*t),ground+round(24*t)-q,q,q,board>0?MINT:0xcca687);
+                }
+            }
+            if(flight>0||board>0){
+                for(int s=-1;s<=1;s+=2)for(int i=0;i<9;i++){
+                    double t=(i/9.0+age*2)%1;
+                    int a=l+s*(flight>0?15:20),b=sy(y,0)+round(t*(flight>0?83:47));
+                    int r=round(7-5*t);
+                    rect(g,a-r,b,2*r,r*2,flight>0?(i%2==0?GOLD:0xff7030):(i%2==0?MINT:WHITE));
+                }
+                if(board>0&&flight<=0){
+                    box(g,x-.64,y-.18,-.47,1.28,.16,1.16,0x167b93,INK,0x213359);
+                    box(g,x-.68,y-.08,-.52,1.36,.09,.2,0x60ffdf,0x1cb59d,MINT);
+                    panel(g,x-.21,y-.15,-.54,.42,.09,WHITE);
                 }
             }
             if(grace>0&&((int)(age*9)&1)==0){
                 color(g,0x83fff2);g.setStroke(new BasicStroke(3));g.drawOval(l-51,sy(y+2.2,0),102,122);
             }
+            if(duck>0&&!airborne){
+                int cy=sy(y,0)-19;
+                double pose=Math.min(1,Math.min(duck,.69-duck)*11);
+                g.translate(l,cy);g.scale(1,.95-.47*pose);g.rotate(Math.PI*2*(1-duck/.69));
+                g.translate(-l,-cy-24*pose);
+            }else if(Math.abs(lane-target)>.02)g.rotate((target-lane)*.19,l,sy(y,0));
             for(int s:new int[]{-1,1}){
                 double a=x+s*.197-.166,b=y+.22*Math.max(0,s*swing),z=s*.26*swing-.12;
                 box(g,a,b,z,.33,.72,.34,0x203853,0x122540,0x6288a4);
@@ -1202,7 +1449,7 @@ public final class Games {
             double torso=x+(target-lane)*.23;
             box(g,torso-.394,y+.59,-.23,.788,.7,.51,jackets[skin],0x102f46,0x4facca);
             for(int s:new int[]{-1,1}){
-                double a=torso+s*(.548+jump*.084)-.155,b=y+.64+Math.abs(swing)*.07+jump*.086,z=-s*.29*swing-.17;
+                double a=torso+s*(.548+(airborne?.15:0))-.155,b=y+.64+Math.abs(swing)*.07+(airborne?.14:0),z=-s*.29*swing-.17;
                 box(g,a,b,z,.31,.64,.34,jackets[skin],0x1b716c,0x82e3ba);
                 panel(g,a,b+.18,z,.31,.08,0xffbd51);
                 box(g,a-.01,b-.07,z-.01,.33,.21,.37,0x643b34,0x462638,0xbf7454);
@@ -1234,64 +1481,92 @@ public final class Games {
             text(g,"Outfits   •   "+stat("railBank")+" coins",180,466,14,GOLD);
             for(int i=0;i<4;i++)button(g,24+79*i,475,75,41,i==0||stat("outfit"+i)!=0?outfits[i]:15*i+" c",i==skin?GOLD:jackets[i]);
             card(g,36,534,288,75,INK,21);text(g,"Tap to play",180,565,23,GOLD);
-            text(g,"Dodge trains. Jump red barriers.",180,590,14,WHITE);
+            text(g,"Swipe to dodge, jump and roll",180,590,14,WHITE);
         }
         void draw(Graphics2D g){
             Graphics2D world=(Graphics2D)g.create();
             world.clipRect(0,45,360,595);
             world.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_OFF);
+            if(shake>0&&retry==0)world.translate(round(14*shake*Math.sin(age*80)),0);
             landscape(world);
-            if(biome!=0){
-                world.setColor(new Color(biome==1?0x37ff9031:0x4628baf8,true));world.fillRect(0,45,360,595);
-                if(biome==2)for(int i=0;i<95;i++)rect(world,i*73%359,45+(int)((i*517+age*115)%540),3,3,WHITE);
-            }
-            // Far objects first. The menu shows a closer pair of trains.
-            for(int i=props.size()-1;i>=0;i--){
+            if(biome==2)for(int i=0;i<70;i++)rect(world,i*73%359,45+(int)((i*517+age*115)%540),2,2,WHITE);
+            // Draw the trains first so collectible trails stay visible above roofs.
+            for(int layer=0;layer<2;layer++)for(int i=props.size()-1;i>=0;i--){
                 Prop p=props.get(i);
-                if(!playing&&!done&&p.kind==TRAIN&&p.position==17)
-                    train(world,p,p.lane<0?6:10);
+                if((layer==0)!=(p.kind==TRAIN||p.kind==RAMP))continue;
+                if(!playing&&!done&&p.kind==TRAIN&&p.position==17)train(world,p,p.lane<0?5:8);
                 else prop(world,p);
             }
+            if((board>0||flight>0||speed>15)&&playing){
+                world.setColor(new Color(232,252,255,140));
+                for(int i=0;i<18;i++){
+                    double t=(i*.317+dist*.056)%1;
+                    int s=i%2==0?1:-1,a=180+s*round(110+86*t),b=218+round(t*306);
+                    world.drawLine(a,b,a+s*7,b+round(16+t*34));
+                }
+            }
+            if(!playing&&!done)world.translate(0,-88);
             runner(world);world.dispose();
             if(!playing&&!done){title(g);return;}
-            card(g,12,57,336,42,0x122943,14);
-            text(g,""+score,72,84,19,WHITE);
-            text(g,""+(int)dist+" m",169,84,15,DIM);
-            coin(g,242,78,pop>.2?12:9);
-            tag(g,""+collected,258,84,16,GOLD);
-            text(g,"×"+multiplier,321,84,16,MINT);
-            rect(g,18,96,324,4,0x213b50);rect(g,18,96,round((dist%100)*3.24),4,MINT);
-            card(g,47,151,266,27,INK,12);
-            text(g,new String[]{"City","Dunes","Frost"}[biome]+"   •   "+(magnet>0?"Magnet "+(int)Math.ceil(magnet)+"s":new String[]{"Collect 10 coins","Run 100 m","Collect 40 coins","Missions cleared"}[mission]),180,170,13,WHITE);
-            if(grace>0){card(g,118,115,124,29,INK,13);text(g,"Shield   "+(int)Math.ceil(grace),180,135,14,MINT);}
-            else if(dist>=100&&dist%100<18&&dist<500){
-                card(g,84,115,192,32,INK,14);text(g,"Speed up   ×"+multiplier,180,137,17,GOLD);
+            card(g,10,54,340,43,INK,14);
+            text(g,""+score,61,82,20,WHITE);
+            text(g,(int)dist+" m",151,81,15,DIM);
+            coin(g,225,75,pop>.2?12:9);tag(g,""+collected,242,81,16,GOLD);
+            text(g,"×"+multiplier*(board>0?2:1),320,82,18,MINT);
+            card(g,19,93,322,4,0x294262,3);card(g,19,93,round((dist%100)*3.22),4,MINT,3);
+            String guide=dist<10?"Swipe or use the arrows":dist>26&&dist<34?"Jump the red barrier":dist>=42&&dist<50?"Roll under blue  •  ↓":dist>=55&&dist<66?"Ride the green ramp":dist>75&&dist<82.8?"Jump to the next roof":null;
+            String status=flight>0?"Sky rush  "+(int)Math.ceil(flight)+"s":grace>0?"Shield  "+(int)Math.ceil(grace)+"s":
+                    magnet>0?"Magnet  "+(int)Math.ceil(magnet)+"s":board>0?"Flux board  "+(int)Math.ceil(board)+"s":missions[mission];
+            String msg=guide!=null?guide:notice>0?toast:zones[biome]+"   /   "+status;
+            card(g,41,105,278,29,INK,12);boundedText(g,msg,180,125,14,262,guide!=null?GOLD:WHITE);
+            if(!done&&retry<=0){
+                Prop next=null;
+                for(Prop p:props)if((p.kind==GATE||p.kind==BEAM||p.kind==TRAIN)&&p.lane==target&&distance(p)>.35&&distance(p)<speed*.57
+                        &&(next==null||distance(p)<distance(next)))next=p;
+                if(next!=null&&jump<.45&&flight==0&&grace==0&&(next.kind!=BEAM||duck<=0)){
+                    int cx=sx(next.lane*WIDTH,distance(next)),cy=sy(next.kind==GATE?1.95:3.55,distance(next));
+                    card(g,cx-32,cy-13,64,23,INK,11);
+                    text(g,next.kind==GATE?"JUMP":next.kind==BEAM?"ROLL":"DODGE",cx,cy+3,12,next.kind==BEAM?CYAN:GOLD);
+                }
+            }
+            if(chain>=5){
+                card(g,12,143,91,25,INK,10);text(g,chain+" chain",57,160,13,GOLD);
+                rect(g,21,166,round(72*chainTime/1.3),2,GOLD);
             }
             if(pop>0){
                 int l=sx(lane*WIDTH,0),y=sy(jump+2.35,0),q=round(37-75*pop);
-                text(g,"+"+5*multiplier,l,y-q,17,INK);text(g,"+"+5*multiplier,l,y-q-2,17,GOLD);
+                text(g,"+"+points,l,y-q,17,INK);text(g,"+"+points,l,y-q-2,17,GOLD);
                 for(int i=-1;i<=1;i+=2)star(g,l+i*(q+12),y-q+8,round(pop*12),0xfff390);
             }
             if(!done&&retry==0){
-                for(int i=0;i<3;i++){
-                    int a=12+i*114;boolean hot=i==1?jump>0:target==i-1;
-                    card(g,a,564,105,44,hot?GOLD:INK,15);
-                    text(g,i==0?"‹   Left":i==1?"Jump":"Right   ›",a+52,592,15,hot?INK:WHITE);
+                for(int i=0;i<5;i++){
+                    int a=6+i*72;
+                    boolean hot=switch(i){case 0->target<0;case 1->jump>deck;case 2->charge>=CHARGE||board>0;case 3->duck>0;default->target>0;};
+                    int ink=hot?INK:WHITE;
+                    card(g,a,559,60,50,hot?(i==2?MINT:GOLD):INK,15);
+                    if(i!=2){
+                        int dx=i==0?-1:i==4?1:0,dy=i==1?-1:i==3?1:0;
+                        for(int s=-1;s<=1;s+=2)line(g,a+30+dx*5,574+dy*5,a+30-dx*3+s*dy*7,574-dy*3+s*dx*7,3,ink);
+                    }else{
+                        card(g,a+8,569,44,8,0x37546b,6);
+                        card(g,a+8,569,round(44*(board>0?board/9:charge/(double)CHARGE)),8,hot?INK:MINT,6);
+                    }
+                    text(g,switch(i){case 0->"Left";case 1->"Jump";case 2->board>0?(int)Math.ceil(board)+"s":"Board";case 3->"Roll";default->"Right";},a+30,599,13,ink);
                 }
             }else if(retry>0){
                 fog(g,w,h);card(g,48,191,264,253,0x16324d,26);
                 text(g,"Back on track?",180,236,23,WHITE);
-                text(g,"One shield per run",180,267,14,DIM);
+                text(g,reason,180,267,14,DIM);
                 button(g,75,297,210,46,"Use 5 coins",GOLD);coin(g,107,320,10);
                 button(g,75,358,210,39,"End run",SLATE);
                 card(g,75,416,210,6,INK,4);card(g,75,416,round(210*retry/4),6,MINT,4);
             }else{
                 fog(g,w,h);card(g,42,155,276,268,0x14304b,24);
-                text(g,"Run complete",180,197,24,WHITE);
+                text(g,reason,180,197,16,WHITE);
                 text(g,""+score,180,244,37,GOLD);
                 text(g,"BEST   "+best,180,269,13,MINT);
                 text(g,(int)dist+" m     /     "+collected+" coins",180,309,15,WHITE);
-                text(g,"Mission bonus   +"+mission*10,180,330,13,MINT);button(g,77,339,206,43,"Play again",accent);
+                text(g,"Best chain  "+peak+"    •    Bonus  +"+mission*10,180,330,13,MINT);button(g,77,339,206,43,"Play again",accent);
             }
         }
     }
@@ -1355,34 +1630,71 @@ public final class Games {
         int skin;
         final int[] feathers={WHITE,0xffbd53,0xa7dcff,0xef98be};
         double y,v,x,gap;
-        void reset(){super.reset();accent=GOLD;y=302;v=0;x=321;gap=285;}
+        int perfect;
+        double flash,wing,pop;
+        int nextGap;
+        boolean shield,protectedPipe;
+        void reset(){super.reset();accent=GOLD;perfect=nextGap=0;flash=wing=pop=0;shield=protectedPipe=false;y=302;v=0;x=321;gap=285;}
         void click(int a,int b,int k){
             if(!playing&&!armed&&inside(a,b,84,576,192,38)){skin=(skin+1)%4;ping(1);return;}
             if(!raceReady())return;
-            playing=true;v=-315;ping(1);
+            playing=true;v=-315;wing=.24;ping(1);
         }
         void key(int k){if(k==32||k==265||k==257)click(0,0,0);}
         void step(double dt){
             if(!running(dt))return;
             v+=935*dt;y+=v*dt;double old=x;x-=dt*Math.min(213,135+4*score);
-            if(x<-59){x=370;gap=185+course.nextInt(241);}
-            if(x+52<92&&old+52>=92){score++;ping(2);}
-            if(y<62||y>555||(x<109&&x+52>76&&Math.abs(y-gap)>67))finish("Back to the nest",false);
+            if(x<110&&nextGap==0)nextGap=185+course.nextInt(241);
+            if(x<-59){x=370;gap=nextGap;nextGap=0;protectedPipe=false;}
+            wing=Math.max(0,wing-dt);pop=Math.max(0,pop-dt);flash=Math.max(0,flash-dt);
+            if(y<62||y>555){finish("Back to the nest",false);return;}
+            if(x<109&&x+52>76&&Math.abs(y-gap)>67&&!protectedPipe){
+                if(!shield){finish("Back to the nest",false);return;}
+                protectedPipe=true;shield=false;pop=.85;flash=0;perfect=0;ping(1);
+            }
+            if(x+26<92&&old+26>=92){
+                if(!protectedPipe&&Math.abs(y-gap)<=20){perfect++;flash=.75;if(perfect>=2)shield=true;}
+                else perfect=0;
+            }
+            if(x+52<92&&old+52>=92){score+=1+Math.min(2,perfect);ping(2);}
         }
         void draw(Graphics2D g){
             sky(g,570);rect(g,0,570,360,70,0x584338);rect(g,0,570,360,12,0x6fc569);
-            for(int i=0;i<360;i+=20)rect(g,i,583,11,13,0xa17d50);
+            for(int i=round(x)%20-20;i<360;i+=20)rect(g,i,583,11,13,0xa17d50);
+            if(nextGap>0){
+                card(g,321,nextGap-15,42,30,0x22574a,12);
+                poly(g,MINT,327,nextGap,334,nextGap-6,334,nextGap+6);
+                star(g,346,nextGap,7,GOLD);
+            }
             int a=round(x),b=round(gap);
             for(int d:new int[]{-1,1}){
                 int top=d<0?45:b+80,h=d<0?b-125:490-b;
                 rect(g,a,top,52,h,0x166e61);rect(g,a+6,top,34,h,0x43ad6a);rect(g,a+10,top,7,h,0xa9e286);
                 rect(g,a-4,b+d*89-9,60,18,0x22574a);rect(g,a-2,b+d*89-7,56,10,0x95d95a);
             }
+            if(x+26>=92){dot(g,a+26,b,11,0xb9712e);star(g,a+26,b,8,GOLD);}
+            if(playing){
+                String caption=pop>0?"Bubble saved you!":flash>0?"Perfect × "+perfect+"    +"+(1+Math.min(2,perfect)):
+                    shield?"Bubble ready":perfect>0?"One more star for a bubble":"Chain two stars for a bubble";
+                text(g,caption,remote()?149:180,617,14,shield||pop>0?CYAN:flash>0?GOLD:WHITE);
+                for(int i=0;i<9&&flash>0;i++){
+                    double angle=i*2.4,r=28+(.75-flash)*85;
+                    star(g,92+round(Math.cos(angle)*r),b+round(Math.sin(angle)*r),2+round(4*flash),GOLD);
+                }
+            }
             if(!playing&&!done){for(int i=0;i<4;i++)star(g,154+i*39,round(280+12*Math.cos(i+age*3)),3,GOLD);}
             if(remote()&&ghost>=0&&!otherOut){rect(g,40,ghost-10,25,20,CORAL);rect(g,57,ghost-6,4,5,INK);rect(g,62,ghost,9,5,GOLD);}
-            int by=round(y);rect(g,73,by-14,34,28,feathers[skin]);rect(g,77,by-21,14,8,CORAL);
+            int by=round(y);
+            if(shield||pop>.55){
+                int r=shield?29:29+round((.85-pop)*70);
+                g.setColor(new Color(103,235,255,75));g.fillOval(92-r,by-r,r*2,r*2);
+                g.setColor(new Color(CYAN));g.drawOval(92-r,by-r,r*2,r*2);dot(g,92-r/2,by-r+8,3,WHITE);
+            }
+            for(int i=1;i<=4&&wing>0;i++)dot(g,69-i*9,by+round(i*wing*25),5-i,WHITE);
+            rect(g,73,by-14,34,28,feathers[skin]);rect(g,77,by-21,14,8,CORAL);
             rect(g,97,by-9,5,6,INK);rect(g,104,by,13,7,GOLD);
-            rect(g,65,by+(v<0?-11:0),21,12,0xf9bf50);
+            int wy=by-4-round(Math.sin(wing*13)*11);
+            card(g,64,wy,22,13,0xe98e3b,7);rect(g,65,wy,19,9,0xffcc5a);
             if(!playing&&!done&&!armed)button(g,84,576,192,38,new String[]{"Snow","Amber","Frost","Rose"}[skin]+" chicken  ›",SLATE);
             hud(g);if(!playing&&!done&&!remote())hint(g,"Mind the gap","Tap anywhere to flap.");
             raceHUD(g);over(g);
@@ -1396,26 +1708,48 @@ public final class Games {
         boolean rock(int n){
             int x=n%16,y=n/16;
             return arena==1?(x==4||x==11)&&(y<5&&y>1||y>10&&y<14):
-                arena==2&&(y==4||y==11)&&(x<6&&x>1||x>9&&x<14);
+                arena==2?(y==4||y==11)&&(x<6&&x>1||x>9&&x<14):
+                arena==3?(x==3||x==12)&&(y<6||y>9):
+                arena==4&&(y==3||y==12)&&(x<7||x>8);
         }
         final Deque<Integer> cells=new ArrayDeque<>();
-        int dir,next,berry;
-        double stepIn;
-        void reset(){super.reset();accent=MINT;cells.clear();for(int i=7;i>=3;i--)cells.add(i+128);dir=next=1;stepIn=.18;berry=139;}
-        void go(int d){if(!raceReady())return;playing=true;if(d!=-dir)next=d;}
+        int dir,next,berry,queued,startX,startY,oldNext,oldQueue;
+        boolean swiping,pendingTap;
+        double stepIn,slow;
+        void reset(){super.reset();accent=MINT;cells.clear();for(int i=7;i>=3;i--)cells.add(i+128);dir=next=1;stepIn=.18;berry=139;queued=0;slow=0;swiping=pendingTap=false;}
+        void go(int d){
+            if(!raceReady())return;
+            playing=true;
+            if(next==dir){if(d!=-dir)next=d;}
+            else if(d!=next&&d!=-next)queued=d;
+        }
+        void drag(int x,int y){
+            if(!swiping)return;
+            int dx=x-startX,dy=y-startY;
+            if(Math.max(Math.abs(dx),Math.abs(dy))<14)return;
+            if(pendingTap){next=oldNext;queued=oldQueue;pendingTap=false;}
+            startX=x;startY=y;go(Math.abs(dx)>Math.abs(dy)?(dx>0?1:-1):(dy>0?16:-16));
+        }
+        void release(int x,int y){drag(x,y);swiping=pendingTap=false;}
+        boolean blocked(int c,int d){
+            int n=c+d;return n<0||n>=256||rock(n)||(Math.abs(d)==1&&n/16!=c/16)||(cells.contains(n)&&n!=cells.getLast());
+        }
         void key(int k){switch(k){case 263,65 ->go(-1);case 262,68,32 ->go(1);case 265,87 ->go(-16);case 264,83 ->go(16);}}
         void click(int x,int y,int b){
-            if(y>=568&&!playing&&!armed){if(x<180)skin=(skin+1)%4;else if(!remote())arena=(arena+1)%3;ping(1);return;}
+            if(y>=568&&!playing&&!armed){if(x<180)skin=(skin+1)%4;else if(!remote())arena=(arena+1)%5;ping(1);return;}
             if(y>=470){go(new int[]{-1,-16,16,1}[clamp(x/90,0,3)]);return;}
+            swiping=pendingTap=true;startX=x;startY=y;oldNext=next;oldQueue=queued;
             int c=cells.getFirst();int dx=x-30-c%16*20,dy=y-127-c/16*20;
             go(Math.abs(dx)>Math.abs(dy)?(dx>0?1:-1):(dy>0?16:-16));
         }
         void step(double dt){
-            if(!running(dt))return;stepIn-=dt;if(stepIn>0)return;
+            if(!running(dt))return;
+            slow=Math.max(0,slow-dt);stepIn-=dt*(slow>0?.7:1);if(stepIn>0)return;
             stepIn+=Math.max(.078,.18-.004*score);dir=next;int c=cells.getFirst(),n=c+dir;
-            if(n<0||n>=256||rock(n)||(Math.abs(dir)==1&&n/16!=c/16)||(cells.contains(n)&&n!=cells.getLast())){finish("Trail tangled",false);return;}
+            pendingTap=false;if(queued!=0){next=queued;queued=0;}
+            if(blocked(c,dir)){finish("Trail tangled",false);return;}
             if(n==berry){
-                score++;ping(2);cells.addFirst(n);if(cells.size()==256-(arena==0?0:arena==1?12:16)){finish("Grid filled!",true);return;}
+                score++;if(score%4==0)slow=3;ping(2);cells.addFirst(n);if(cells.size()==256-new int[]{0,12,16,24,28}[arena]){finish("Grid filled!",true);return;}
                 do{berry=course.nextInt(256);}while(rock(berry)||cells.contains(berry));
             }else{cells.removeLast();cells.addFirst(n);}
         }
@@ -1424,38 +1758,73 @@ public final class Games {
             for(int i=0;i<256;i++)rect(g,20+i%16*20,117+i/16*20,20,20,(i+i/16)%2==0?0x17394a:0x153347);
             for(int i=0;i<256;i++)if(rock(i)){int x=21+i%16*20,y=118+i/16*20;card(g,x,y,18,18,0x69809e,5);rect(g,x+3,y+2,11,3,DIM);}
             if(ghost>=0&&!otherOut)card(g,21+ghost%16*20,118+ghost/16*20,18,18,PURPLE,6);
-            int bx=30+berry%16*20,by=127+berry/16*20;dot(g,bx,by,8,CORAL);rect(g,bx,by-10,6,4,GOLD);
+            int bx=30+berry%16*20,by=127+berry/16*20;
+            boolean gold=score%4==3;
+            if(gold)star(g,bx,by,12+round(2*Math.cos(age*7)),0xd88821);
+            dot(g,bx,by,8,gold?GOLD:CORAL);rect(g,bx,by-10,6,4,MINT);dot(g,bx-3,by-3,2,WHITE);
+            boolean danger=playing&&blocked(cells.getFirst(),next);
             int n=0;for(int c:cells){
                 int x=21+c%16*20,y=118+c/16*20;card(g,x,y,18,18,n==0?WHITE:((n&1)==0?tints[skin]:new Color(tints[skin]).darker().getRGB()),6);
-                if(n++==0){rect(g,x+4,y+5,3,5,INK);rect(g,x+11,y+5,3,5,INK);}
+                if(n++==0){
+                    if(danger)card(g,x,y,18,18,CORAL,6);
+                    int dx=next%16*3,dy=next/16*3;
+                    rect(g,x+4+dx,y+6+dy,3,5,INK);rect(g,x+11+dx,y+6+dy,3,5,INK);
+                }
             }
-            text(g,"Steer with the arrows or tap a direction",180,478,13,DIM);
-            for(int i=0;i<4;i++)button(g,9+87*i,503,80,55,new String[]{"Left","Up","Down","Right"}[i],SLATE);
+            for(int i=0;i<4;i++)card(g,80+51*i,450,47,5,i<score%4?MINT:i==3?GOLD:SLATE,5);
+            text(g,danger?"Turn now!":slow>0?"Slow motion   "+(int)Math.ceil(slow)+" s":gold?"Gold berry • 3 seconds of slow motion":"Swipe, tap or use the arrow keys",180,478,13,danger?CORAL:gold?GOLD:slow>0?CYAN:DIM);
+            for(int i=0;i<4;i++){
+                int d=new int[]{-1,-16,16,1}[i];
+                button(g,9+87*i,503,80,55,new String[]{"Left","Up","Down","Right"}[i],playing&&d==next?tints[skin]:d==queued?GOLD:SLATE);
+            }
             if(!playing&&!done&&!armed){
                 button(g,14,570,157,34,"Trail color  ›",tints[skin]);
-                button(g,187,570,157,34,new String[]{"Open","Pillars","Bridges"}[arena]+(remote()?"":"  ›"),SLATE);
+                button(g,187,570,157,34,new String[]{"Open","Pillars","Bridges","Canyon","Gates"}[arena]+(remote()?"":"  ›"),SLATE);
             }
             if(!playing&&!done&&!remote())hint(g,"Collect the berries","Avoid rocks and your own trail.");
             raceHUD(g);over(g);
         }
     }
     final class Paddle extends Arcade{
+        int pace=1,rally,longest;
+        final int[] speeds={108,163,227};
         double x,y,vx,vy,bot,player;int cpu;
         int lastPaddle,seq,lastSeq,trail;
         double sendAt,wide,otherWide,sampleAt,tx,ty,tbot;
         final double[] tailX=new double[12],tailY=new double[12];
         boolean pickup,guestReady;
+        double spin,botSpin,impact=-1,impactX,impactY;
+        int impactColor;
+        double reflected(double n){
+            // Fold the unfolded path back between the two rebound lines.
+            double d=((n-24)%624+624)%624;
+            return 24+Math.min(d,624-d);
+        }
+        double returnSpeed(double where,double center,double flick){
+            return clamp((where-center)*6+flick,-375,375);
+        }
+        void sparks(double px,double py,int color){
+            impact=age;impactX=px;impactY=py;impactColor=color;
+        }
         void packet(String[] t){
             if(done||waiting)return;
             if(local==1&&t.length==4&&t[0].equals("PAD")){
                 int id=Integer.parseInt(t[2]),where=Integer.parseInt(t[3]);
                 if(id<=lastSeq||where<57||where>303)return;
-                lastSeq=id;bot=where;guestReady=true;
+                lastSeq=id;if(playing)botSpin=clamp(botSpin+(where-bot)*2.7,-135,135);
+                bot=where;guestReady=true;
             }else if(local==-1&&t.length==11&&t[0].equals("BALL")){
                 int[] n=new int[9];for(int i=0;i<9;i++)n[i]=Integer.parseInt(t[i+2]);
                 if(n[0]<=lastSeq||n[1]<20||n[1]>340||n[2]<50||n[2]>595||n[3]<57||n[3]>303||
                     n[4]<cpu||n[4]>5||n[5]<score||n[5]>5||n[4]+n[5]>score+cpu+1||
                     n[6]<0||n[6]>3||n[7]<0||n[7]>60||n[8]<0||n[8]>60)return;
+                if(playing&&(n[6]&1)!=0){
+                    double dx=n[1]-tx,dy=644-n[2]-ty;
+                    if(dy*vy<0&&(ty>480||ty<164)){
+                        sparks(tx,ty>322?536:108,ty>322?MINT:CORAL);ping(1);
+                    }
+                    if(Math.abs(dy)>1){vx=dx/.09;vy=dy/.09;}
+                }else if(!playing){vx=0;vy=-220;}
                 lastSeq=n[0];tx=n[1];ty=644-n[2];tbot=n[3];cpu=n[4];score=n[5];
                 playing=(n[6]&1)!=0;pickup=(n[6]&2)!=0;wide=n[8]*.1;otherWide=n[7]*.1;
                 if(!playing){x=tx;y=ty;trail=0;guestReady=false;lastPaddle=-1;}
@@ -1468,19 +1837,25 @@ public final class Games {
             publish.accept("BALL:"+match+":"+(++seq)+":"+round(x)+":"+round(y)+":"+round(player)+":"+score+":"+cpu+":"+
                 ((playing?1:0)+(pickup?2:0))+":"+round(wide*10)+":"+round(otherWide*10));
         }
-        void reset(){super.reset();accent=PURPLE;cpu=seq=lastSeq=0;sendAt=0;lastPaddle=-1;bot=player=tbot=180;serve();}
-        void serve(){x=180;y=322;vx=rnd.nextBoolean()?121:-121;vy=220;playing=false;pickup=guestReady=false;wide=otherWide=0;trail=0;tx=x;ty=y;}
+        void reset(){super.reset();accent=PURPLE;longest=0;cpu=seq=lastSeq=0;sendAt=0;lastPaddle=-1;bot=player=tbot=180;serve();}
+        void serve(){spin=botSpin=0;impact=-1;rally=0;x=180;y=322;vx=rnd.nextBoolean()?121:-121;vy=220;playing=false;pickup=guestReady=false;wide=otherWide=0;trail=0;tx=x;ty=y;}
         void click(int x,int y,int b){
             if(waiting)return;
+            if(!remote()&&!playing&&score+cpu==0&&inside(x,y,95,371,170,39)){pace=(pace+1)%3;ping(1);return;}
             drag(x,y);
             if(remote()&&local==-1){guestReady=true;return;}
             if(remote()&&!guestReady)return;
             playing=true;
         }
-        void drag(int x,int y){player=clamp(x,57,303);}
+        void drag(int x,int y){
+            double target=clamp(x,57,303);
+            if(playing)spin=clamp(spin+(target-player)*2.7,-135,135);
+            player=target;
+        }
         void key(int k){if(k==32||k==257)click(round(player),0,0);if(k==263||k==65)drag((int)player-24,0);if(k==262||k==68)drag((int)player+24,0);}
         void step(double dt){
             if(waiting)return;
+            spin*=Math.exp(-dt*6);botSpin*=Math.exp(-dt*6);
             if(playing&&age>=sampleAt){
                 sampleAt=age+.019;tailX[trail%12]=x;tailY[trail%12]=y;trail++;
             }
@@ -1494,14 +1869,27 @@ public final class Games {
             }
             if(!playing)return;
             wide=Math.max(0,wide-dt);otherWide=Math.max(0,otherWide-dt);
-            if(!remote())bot=clamp(bot+clamp(x-bot,-dt*163,dt*163),57,303);
+            if(!remote()){
+                double goal=x;
+                if(pace==2){
+                    double offset=player<180?-28:28;
+                    goal=vy<0?reflected(x+vx*(109-y)/vy)+offset:180;
+                }else if(pace==1&&vy<0)goal=reflected(x+vx*Math.min(.17,Math.max(0,(109-y)/vy)));
+                double diff=clamp(goal-bot,-dt*speeds[pace],dt*speeds[pace]);
+                bot=clamp(bot+diff,57,303);
+            }
             if(pickup&&Math.hypot(x-180,y-322)<31){
-                if(vy<0)wide=6;else otherWide=6;pickup=false;ping(2);
+                if(vy<0)wide=6;else otherWide=6;pickup=false;sparks(180,322,GOLD);ping(2);
             }
             x+=dt*vx;y+=dt*vy;
             if(x<24||x>336){x=clamp(x,24,336);vx=-vx;ping(1);}
             if((vy>0&&y>=535&&y<=546&&Math.abs(x-player)<(wide>0?68:48))||(vy<0&&y<=109&&y>=98&&Math.abs(x-bot)<(otherWide>0?68:48))){
-                double center=vy>0?player:bot;vy=-Math.copySign(Math.min(440,Math.abs(vy)*1.06),vy);vx=(x-center)*6;ping(1);if(wide+otherWide<=0)pickup=true;
+                rally++;longest=Math.max(longest,rally);
+                boolean lower=vy>0;
+                sparks(x,y,lower?MINT:CORAL);
+                vx=returnSpeed(x,lower?player:bot,lower?spin:botSpin);
+                vy=-Math.copySign(Math.min(440,Math.abs(vy)*1.06),vy);
+                ping(1);if(wide+otherWide<=0)pickup=true;
             }
             if(y<65||y>580){if(y<65){score++;ping(2);}else{cpu++;ping(3);}if(score==5||cpu==5)finish(score==5?"You won":"Match over",score==5);else serve();sendBall();}
             else if(age>=sendAt)sendBall();
@@ -1513,24 +1901,48 @@ public final class Games {
             text(g,""+cpu,180,217,49,0x754762);text(g,""+score,180,452,49,0x38665d);
             int a=otherWide>0?61:41,b=wide>0?61:41;
             card(g,round(bot)-a,89,a*2,12,otherWide>0?GOLD:CORAL,8);card(g,round(player)-b,544,b*2,12,wide>0?GOLD:MINT,8);
-            if(pickup){dot(g,180,322,15,GOLD);text(g,"↔",180,327,17,INK);}
+            if(otherWide>0)card(g,round(bot)-a,106,round(a*otherWide/3),3,GOLD,3);
+            if(wide>0)card(g,round(player)-b,561,round(b*wide/3),3,GOLD,3);
+            if(pickup){
+                dot(g,180,322,18+round(2*Math.sin(age*6)),0x664a37);
+                dot(g,180,322,15,GOLD);text(g,"↔",180,327,17,INK);
+            }
+            if(playing&&vy>0&&y<535&&(!remote()||local==1||ty<535)){
+                double hit=reflected(x+vx*(535-y)/vy);
+                boolean safe=Math.abs(hit-player)<b+7;
+                int hx=round(hit),shade=safe?MINT:CORAL;
+                poly(g,shade,hx,540,hx-5,532,hx+5,532);
+                if(safe&&y>355){
+                    double speed=returnSpeed(hit,player,spin),rise=Math.min(440,vy*1.06);
+                    for(int i=1;i<=5;i++)dot(g,round(reflected(hit+i*12*speed/rise)),535-12*i,2,MINT);
+                }
+            }
+            double t=(age-impact)/.31;
+            if(t<1)for(int i=0;i<9;i++){
+                double r=9+28*t;
+                dot(g,round(impactX+r*Math.cos(i*.7)),round(impactY+r*Math.sin(i*.7)),3-round(t*2),impactColor);
+            }
             for(int i=0;i<Math.min(trail,12);i++){
                 int j=(trail-1-i)%12;
                 dot(g,round(tailX[j]),round(tailY[j]),6-i/2,i<5?PURPLE:SLATE);
             }
-            dot(g,round(x),round(y),8,WHITE);text(g,"Drag the lower paddle    /    First to five",180,610,13,DIM);
+            dot(g,round(x),round(y),8,WHITE);
+            boolean matchPoint=score==4||cpu==4;
+            text(g,matchPoint?"Match point  •  First to five":playing?"Flick on contact to add spin":"Drag to move  •  First to five",remote()?150:180,610,13,matchPoint?GOLD:DIM);
             if(!playing&&!done){
                 String title=waiting?"Invitation sent":!remote()?"Serve":local==1?(guestReady?"Serve":"Waiting for rival"):guestReady?"Waiting for serve":"Ready up";
+                if(!remote()&&score+cpu==0)button(g,95,371,170,39,"CPU • "+new String[]{"Easy","Club","Pro"}[pace]+"  ›",SLATE);
                 hint(g,title,remote()?"Drag to play • gold widens your paddle":"Tap to serve • gold widens paddles");
             }
-            ending(g,score+"    –    "+cpu);
+            if(!remote()&&playing)text(g,"Rally  "+rally+"    /    Best  "+longest,180,140,13,rally>4?GOLD:DIM);
+            ending(g,score+"    –    "+cpu+(remote()?"":"     •     Best rally  "+longest));
         }
     }
 
 
     final class Craft extends Game {
-        final String[] names={"Crafting Table","Furnace","Chest","Iron Pickaxe","Iron Shovel","Wooden Axe","Torch","Ladder","Rail","Wooden Door","Campfire","Bookshelf","Iron Sword","Stone Pickaxe","Wooden Hoe","Stone Axe","Iron Boots","Iron Helmet","Iron Chestplate","Iron Leggings","Bucket","Minecart","Wooden Slab","Stone Sword","Iron Axe","Wooden Shovel","Shield","Fence","Wooden Pickaxe","Iron Hoe","Wooden Stairs","Iron Bars"};
-        final String[] recipes={"110110000","222202222","111101111","333040040","030040040","110140040","050040000","404444404","303343303","110110110","040454777","111666111","030030040","222040040","110040040","220240040","000303303","333303000","303333333","333303303","303030000","303333000","111000000","020020040","330340040","010040040","131111010","141141000","111040040","330040040","100110111","333333000"};
+        final String[] names={"Crafting Table","Furnace","Chest","Iron Pickaxe","Iron Shovel","Wooden Axe","Torch","Ladder","Rail","Wooden Door","Campfire","Bookshelf","Iron Sword","Stone Pickaxe","Wooden Hoe","Stone Axe","Iron Boots","Iron Helmet","Iron Chestplate","Iron Leggings","Bucket","Minecart","Wooden Slab","Stone Sword","Iron Axe","Wooden Shovel","Shield","Fence","Wooden Pickaxe","Iron Hoe","Wooden Stairs","Iron Bars","Iron Door","Iron Trapdoor","Block of Iron","Block of Coal","Wooden Sword","Stone Hoe","Stone Shovel","Fence Gate","Sign","Wooden Button","Wooden Trapdoor","Iron Pressure Plate"};
+        final String[] recipes={"110110000","222202222","111101111","333040040","030040040","110140040","050040000","404444404","303343303","110110110","040454777","111666111","030030040","222040040","110040040","220240040","000303303","333303000","303333333","333303303","303030000","303333000","111000000","020020040","330340040","010040040","131111010","141141000","111040040","330040040","100110111","333333000","330330330","330330000","333333333","555555555","010010040","220040040","020040040","414414000","111111040","100000000","111111000","330000000"};
         final String[] materials={"Erase","Plank","Cobble","Iron","Stick","Coal","Book","Log"};
         final int[] shades={0x314056,0xc99753,0x8e9ca6,0xbad1d9,0xbc803e,0x45485b,0x873831,0x835331};
         java.util.List<String> variants(String recipe){
@@ -1560,7 +1972,45 @@ public final class Games {
         final int[] pattern=new int[9];
         final ArrayList<String> guesses=new ArrayList<>();
         boolean daily=true,passed;
-        int target,select,mark=-1,day;
+        int target,select,mark=-1,day,brush=-1,lastPaint;
+        int[] undo;
+        int undoMark,clue=-1;
+        double noticeUntil;
+        String notice="";
+        void notifyPlayer(String s){notice=s;noticeUntil=age+1.7;ping(1);}
+        String recipe(){
+            StringBuilder s=new StringBuilder();for(int n:pattern)s.append(n);return s.toString();
+        }
+        void rememberEdit(){undo=pattern.clone();undoMark=mark;mark=-1;}
+        void restore(int index){
+            rememberEdit();
+            for(int i=0;i<9;i++)pattern[i]=guesses.get(index).charAt(i)-'0';
+            mark=index;notifyPlayer("Restored guess "+(index+1));
+        }
+        // Reserve exact matches before assigning the remaining material counts.
+        int[] feedback(String guess){
+            String targetShape=closest(guess);
+            int[] left=new int[8],colors=new int[9];
+            for(int i=0;i<9;i++){
+                int want=targetShape.charAt(i)-'0';
+                if(guess.charAt(i)-'0'==want)colors[i]=MINT;
+                else left[want]++;
+            }
+            for(int i=0;i<9;i++)if(colors[i]!=MINT){
+                int type=guess.charAt(i)-'0';
+                if(type!=0&&left[type]>0){left[type]--;colors[i]=GOLD;}else colors[i]=CORAL;
+            }
+            return colors;
+        }
+        int slot(int x,int y){return (y-161)/66*3+(x-28)/66;}
+        void drag(int x,int y){
+            if(brush<0||!inside(x,y,28,161,198,198))return;
+            int n=slot(x,y),a=lastPaint,dx=n%3-a%3,dy=n/3-a/3;
+            if(Math.max(Math.abs(dx),Math.abs(dy))==2)
+                pattern[(a/3+round(dy*.5))*3+a%3+round(dx*.5)]=brush;
+            pattern[n]=brush;lastPaint=n;
+        }
+        void release(int x,int y){drag(x,y);brush=-1;}
         String summary(){
             return "Craftle "+(daily?java.time.LocalDate.ofEpochDay(day).toString():"practice")+" • "+
                 (passed?guesses.size():"X")+"/10 • "+stat("craftStreak")+" day streak";
@@ -1579,7 +2029,7 @@ public final class Games {
             super.finish(msg,win);
         }
         void reset(){
-            super.reset();accent=GOLD;select=1;mark=-1;passed=false;
+            super.reset();accent=GOLD;select=1;mark=clue=brush=-1;undo=null;noticeUntil=0;passed=false;
             day=(int)java.time.LocalDate.now().toEpochDay();
             target=daily?Math.floorMod(day,names.length):rnd.nextInt(names.length);
             Arrays.fill(pattern,0);guesses.clear();
@@ -1596,17 +2046,37 @@ public final class Games {
             else{rect(g,x-u+2,y-u+1,2*u-4,2*u-2,c);rect(g,x-u+3,y-u+3,u,u/2,id==2?0xc1ccd3:0x687389);rect(g,x,y,u-2,u-4,id==2?0x626b75:0x212331);}
         }
         void click(int x,int y,int b){
+            brush=-1;noticeUntil=0;
             if(inside(x,y,20,61,320,35)){daily=x<180;reset();ping(1);return;}
+            if(inside(x,y,18,536,33*guesses.size(),60)){restore((x-18)/33);return;}
             if(inside(x,y,28,161,198,198)){
-                int n=(y-161)/66*3+(x-28)/66;
-                pattern[n]=b==1?0:(pattern[n]==select?0:select);mark=-1;ping(1);return;
+                rememberEdit();lastPaint=slot(x,y);
+                brush=(b==1||pattern[lastPaint]==select)?0:select;
+                pattern[lastPaint]=brush;ping(1);return;
             }
-            if(inside(x,y,240,275,97,35)){Arrays.fill(pattern,0);mark=-1;ping(1);return;}
+            if(inside(x,y,28,358,94,27)){
+                if(undo!=null){
+                    int[] previous=undo;int previousMark=undoMark;
+                    rememberEdit();System.arraycopy(previous,0,pattern,0,9);mark=previousMark;ping(1);
+                }
+                return;
+            }
+            if(!daily&&inside(x,y,133,358,93,27)&&clue<0){
+                String solution=closest(recipe());
+                for(int i=0;i<9;i++)if(solution.charAt(i)!='0'&&pattern[i]!=solution.charAt(i)-'0'){
+                    rememberEdit();clue=i;pattern[i]=solution.charAt(i)-'0';
+                    notifyPlayer("Hint placed • "+materials[pattern[i]]);return;
+                }
+                notifyPlayer("All materials placed • remove extras");return;
+            }
+            if(inside(x,y,240,275,97,35)){rememberEdit();Arrays.fill(pattern,0);ping(1);return;}
             if(inside(x,y,240,316,97,35)){
-                StringBuilder str=new StringBuilder();for(int n:pattern)str.append(n);
-                if(str.toString().equals("000000000"))return;
-                guesses.add(str.toString());mark=guesses.size()-1;
-                passed=closest(str.toString()).equals(str.toString());
+                String str=recipe();
+                if(str.equals("000000000")){notifyPlayer("Place a material first");return;}
+                int previous=guesses.indexOf(str);
+                if(previous>=0){mark=previous;notifyPlayer("Already checked • no turn used");return;}
+                guesses.add(str);mark=guesses.size()-1;
+                passed=closest(str).equals(str);
                 if(passed||guesses.size()>=10)finish(passed?"Recipe solved!":"No guesses left",passed);
                 else ping(1);
                 return;
@@ -1618,30 +2088,59 @@ public final class Games {
             button(g,182,61,158,33,"Random",daily?SLATE:GOLD);
             text(g,"Make a "+names[target],180,125,21,WHITE);
             text(g,"Guess "+Math.min(guesses.size()+1,10)+" of 10",180,147,13,DIM);
-            String feedback=mark>=0?closest(guesses.get(mark)):null;
+            int[] feedback=mark>=0?feedback(guesses.get(mark)):null;
             for(int n=0;n<9;n++){
                 int x=28+n%3*66,y=161+n/3*66;
                 int bg=0x304459;
-                if(feedback!=null)bg=pattern[n]==feedback.charAt(n)-48?0x25745d:0x813f45;
+                if(feedback!=null)bg=feedback[n]==MINT?0x25745d:feedback[n]==GOLD?0x906621:0x813f45;
                 card(g,x,y,61,61,bg,14);
+                if(feedback!=null)dot(g,x+50,y+10,3,feedback[n]);
                 if(pattern[n]>0)item(g,pattern[n],x+30,y+30,17);
             }
             card(g,240,162,96,98,0x243a50,20);
             text(g,"Selected",288,185,12,DIM);item(g,select,288,211,15);text(g,materials[select],288,247,13,WHITE);
             button(g,240,275,96,33,"Clear",SLATE);button(g,240,316,96,33,"Check",GOLD);
+            card(g,28,358,94,26,undo==null?0x182d43:SLATE,10);
+            text(g,"Undo",75,376,13,undo==null?DIM:WHITE);
+            if(!daily){
+                card(g,133,358,93,26,SLATE,10);text(g,clue<0?"Hint":"Hint used",180,376,13,clue<0?GOLD:DIM);
+            }
+            text(g,"Drag to paint",daily?230:288,376,12,DIM);
             for(int i=0;i<8;i++){card(g,13+i*42,389,38,46,i==select?0x617c9a:0x23374c,12);item(g,i,34+i*42,412,12);text(g,materials[i],34+i*42,455,10,i==select?GOLD:WHITE);}
             text(g,stat("craftWins")+" / "+stat("craftGames")+" solved    •    "+(stat("craftDay")<day-1?0:stat("craftStreak"))+" day streak",180,488,14,DIM);
-            text(g,"Green squares fit a valid recipe placement.",180,512,13,MINT);
+            text(g,"Fits",60,511,13,MINT);text(g,"Wrong slot",168,511,13,GOLD);text(g,"Wrong",290,511,13,CORAL);
+            if(age<noticeUntil||!guesses.isEmpty())text(g,age<noticeUntil?notice:"Tap a guess to restore it",180,532,12,age<noticeUntil?GOLD:WHITE);
             for(int n=0;n<guesses.size();n++){
-                int left=18+33*n;String guess=guesses.get(n),targetShape=closest(guess);
-                for(int i=0;i<9;i++)rect(g,left+i%3*9,545+i/3*9,8,8,guess.charAt(i)==targetShape.charAt(i)?MINT:CORAL);
-                text(g,""+(n+1),left+13,589,11,DIM);
+                int left=18+33*n;int[] colors=feedback(guesses.get(n));
+                for(int i=0;i<9;i++)rect(g,left+i%3*9,545+i/3*9,8,8,colors[i]);
+                text(g,""+(n+1),left+13,589,11,mark==n?GOLD:DIM);
             }
             ending(g,names[target]+"    /    "+guesses.size()+" guesses");
             if(done&&share!=null)button(g,80,409,200,40,"Share result",SLATE);
+            if(done&&!passed){
+                card(g,109,458,142,153,0x192f49,18);text(g,"Solution",180,480,14,GOLD);
+                for(int i=0;i<9;i++){
+                    int x=140+i%3*40,y=503+i/3*40,id=recipes[target].charAt(i)-'0';
+                    card(g,x-18,y-18,36,36,SLATE,7);if(id>0)item(g,id,x,y,11);
+                }
+            }
         }
     }
     final class Hands extends Versus{
+        boolean adaptive;
+        final int[] frequency=new int[3],sequence=new int[9];
+        final int[] recent=new int[7];
+        int prior=-1;
+        void key(int k){if(k>=49&&k<=51)click(60+120*(k-49),480,0);}
+        int predict(){
+            if(!adaptive||rounds==0||rnd.nextInt(4)==0)return rnd.nextInt(3);
+            int most=rnd.nextInt(3);
+            for(int i=0;i<3;i++)if(likelihood(i)>likelihood(most))most=i;
+            return (most+1)%3;
+        }
+        int likelihood(int n){
+            return frequency[n]+(prior<0?0:3*sequence[prior*3+n]);
+        }
         int you,them,other,rounds,received,queued,goal=3;
         String reaction="";
         double reacted=-10;
@@ -1656,12 +2155,13 @@ public final class Games {
         int winner;
         final String[] kinds={"Stone","Paper","Scissors"};
         void reset(){
-            super.reset();accent=CORAL;you=them=received=queued=-1;
+            super.reset();Arrays.fill(frequency,0);Arrays.fill(sequence,0);prior=-1;accent=CORAL;you=them=received=queued=-1;
             reaction="";reacted=-10;locked=false;other=rounds=0;reveal=0;winner=-1;resultAt=-1;message="Choose your hand";
         }
         void click(int x,int y,int b){
             if(inside(x,y,25,557,310,44)){invite();ping(1);return;}
             if(!remote()&&y>=54&&y<=113&&rounds==0&&!locked){goal=goal==3?5:goal==5?1:3;ping(1);return;}
+            if(!remote()&&rounds==0&&!locked&&y>=399&&y<=429){adaptive=!adaptive;ping(1);return;}
             if(remote()&&y>=399&&y<=429&&!waiting&&age-reacted>.7){
                 int n=clamp(x/120,0,2);react(n);publish.accept("EMOTE:"+match+":"+n);return;
             }
@@ -1670,7 +2170,11 @@ public final class Games {
             if(remote()){
                 message="Waiting for friend";
                 publish.accept("HAND:"+match+":"+rounds+":"+you);
-            }else received=rnd.nextInt(3);
+            }else{
+                received=predict();frequency[you]++;
+                if(prior>=0)sequence[prior*3+you]++;
+                prior=you;
+            }
             startReveal();
         }
         boolean finalAnimation(){return reveal>0&&(score==goal-1||other==goal-1);}
@@ -1696,6 +2200,7 @@ public final class Games {
                 reveal=0;locked=false;rounds++;received=queued;queued=-1;
                 int win=(you-them+3)%3;
                 winner=win==0?-1:win==1?0:1;resultAt=age;
+                recent[(rounds-1)%recent.length]=you*3+them;
                 if(win==0){message="Draw";ping(1);}
                 else if(win==1){message="Point for you";score++;ping(2);}
                 else{message=remote()?"Point for friend":"Point for CPU";other++;ping(3);}
@@ -1745,13 +2250,24 @@ public final class Games {
                 q.dispose();
                 text(g,""+count,x,321,42+round(pulse*7),shade);
             }
+            if((score==goal-1||other==goal-1)&&!done)text(g,"MATCH POINT",180,64,11,GOLD);
+            int shown=Math.min(rounds,recent.length);
+            for(int i=0;i<shown;i++){
+                int pair=recent[(rounds-shown+i)%recent.length],left=pair/3,right=pair%3;
+                int x=180+44*i-22*(shown-1),v=(left-right+3)%3;
+                card(g,x-20,352,40,16,v==1?0x23614e:v==2?0x824652:SLATE,7);
+                text(g,""+"RPS".charAt(left)+" : "+"RPS".charAt(right),x,364,10,WHITE);
+            }
             String status=waiting?"Invitation sent":locked&&reveal==0?"Choice locked   ·   Waiting":received>=0&&!locked?"Friend is ready":message.isEmpty()?"Choose your hand":message;
             text(g,age-reacted<1.5?reaction:status,180,386,status.length()>21?15:20,WHITE);
             if(remote())for(int i=0;i<3;i++)button(g,10+i*120,399,100,28,replies[i],SLATE);
+            else if(rounds==0&&!locked)button(g,75,399,210,28,adaptive?"Adaptive CPU  ›":"Random CPU  ›",SLATE);
+            else if(adaptive)text(g,"Your picks   •   "+frequency[0]+" stone   "+frequency[1]+" paper   "+frequency[2]+" scissors",180,418,12,DIM);
             for(int j=0;j<3;j++){
                 if(locked&&j==you)card(g,6+j*120,432,108,108,MINT,21);
                 card(g,9+j*120,435,102,102,locked&&j!=you?0x162c43:0x2c4662,19);
                 symbol(g,j,60+j*120,474);text(g,kinds[j],60+j*120,522,13,WHITE);
+                dot(g,24+j*120,450,10,INK);text(g,""+(j+1),24+j*120,454,11,DIM);
             }
             button(g,25,557,310,43,remote()?(waiting?"Cancel invite":"Leave match"):"Invite a friend",SLATE);
             ending(g,score+"    –    "+other);
@@ -1809,7 +2325,50 @@ public final class Games {
     static boolean board(int x,int y){return x>=0&&x<8&&y>=0&&y<8;}
     abstract class Board extends Versus{
         int moves,sel,difficulty=1,clockChoice;
-        final int[] seconds={0,60,180,300,600};
+        int held=-1,hover=-1,dragX,dragY;
+        boolean shared;
+        void drag(int x,int y){
+            if(held<0||!myTurn()||!ready())return;
+            dragX=x;dragY=y;
+            int i=inside(x,y,12,123,336,336)?visible((x-12)/42+8*((y-123)/42)):-1;
+            hover=i==held?-1:i;
+            if(hover>=0)sel=held;
+        }
+        void release(int x,int y){
+            if(held<0)return;
+            drag(x,y);
+            int origin=held,destination=hover;held=hover=-1;
+            if(destination>=0&&myTurn()&&ready()&&valid(origin,destination)){
+                sel=origin;click(x,y,0);
+            }
+        }
+        void preview(Graphics2D g){
+            if(held<0||hover<0)return;
+            int x=33+col(visible(hover))*42,y=144+row(visible(hover))*42;
+            color(g,valid(held,hover)?MINT:CORAL);g.setStroke(new BasicStroke(3));
+            g.drawRoundRect(x-19,y-19,38,38,9,9);
+            if(this instanceof Chess c)c.piece(g,cells[held],dragX-21,dragY-21,5);
+            if(this instanceof Draughts d)d.disk(g,dragX,dragY,cells[held],5);
+        }
+        void balance(Graphics2D g){
+            if(this instanceof Fences f){
+                int remaining=f.size*f.size-f.light-f.dark;
+                text(g,remaining+" pens left",180,478,11,DIM);
+                return;
+            }
+            int light=0,dark=0;
+            for(int p:cells){
+                int points=this instanceof Chess?switch(Math.abs(p)){case 1->1;case 2,3->3;case 4->5;case 5->9;default->0;}:Math.abs(p);
+                if(p>0)light+=points;else dark+=points;
+            }
+            int split=round(166.*light/Math.max(1,dark+light));
+            text(g,"Light  "+light,54,475,12,WHITE);text(g,"Dark  "+dark,306,475,12,DIM);
+            card(g,97,466,166,7,SLATE,6);
+            if(split>0)card(g,97,466,split,7,WHITE,6);
+        }
+        boolean myTurn(){return shared||turn==local;}
+        String sideName(int side){return this instanceof Fences?(side>0?"Green":"Red"):(side>0?"Light":"Dark");}
+        final int[] seconds={0,60,180,300,600,30};
         final String[] levels={"Easy","Club","Expert"};
         double lightTime,darkTime;
         String timer(double n){int t=(int)Math.ceil(n);return (t/60)+":"+(t%60<10?"0":"")+t%60;}
@@ -1817,7 +2376,7 @@ public final class Games {
         final int[] cells=new int[64];
         final ArrayList<Integer> legal=new ArrayList<>();
         void reset(){
-            super.reset();Arrays.fill(cells,0);moves=0;sel=-1;think=0;lightTime=darkTime=seconds[clockChoice];playedAt=-10;
+            super.reset();shared=false;Arrays.fill(cells,0);moves=0;held=hover=sel=-1;think=0;lightTime=darkTime=seconds[clockChoice];playedAt=-10;
             legal.clear();
         }
         abstract boolean valid(int a,int b);
@@ -1826,7 +2385,7 @@ public final class Games {
         abstract void drawBoard(Graphics2D g);
         int evaluate(int a,int d){return Math.abs(cells[d])*80+rnd.nextInt(25);}
         void commit(int a,int b,boolean send){
-            sel=-1;message="";moves++;playing=true;playedAt=age;apply(a,b);
+            held=hover=sel=-1;message="";moves++;playing=true;playedAt=age;apply(a,b);
             if(send&&remote()&&publish!=null&&peer.equals(friend))publish.accept("MOVE:"+match+":"+(moves-1)+":"+a+":"+b+(this instanceof Chess c&&c.promotion!=5?":"+c.promotion:""));
             if(this instanceof Chess c)c.promotion=5;
             if(!done){think=.44;ping(1);}
@@ -1839,73 +2398,83 @@ public final class Games {
             if(remote())return;
             if(clockChoice>0&&moves>0&&!(this instanceof Fences)){
                 if(turn==1)lightTime=Math.max(0,lightTime-dt);else darkTime=Math.max(0,darkTime-dt);
-                if(lightTime<=0||darkTime<=0){victory(-turn);result=turn==local?"Time expired":"Won on time";return;}
+                if(lightTime<=0||darkTime<=0){victory(-turn);if(!shared)result=turn==local?"Time expired":"Won on time";return;}
             }
-            if(turn==1)return;think-=dt;if(think>0)return;
+            if(shared||turn==1)return;think-=dt;if(think>0)return;
             compute();int best=-999999,choice=-1;
             for(int m:legal){int rating=difficulty==0?rnd.nextInt(1000):evaluate(m/64,m%64);if(rating>best){best=rating;choice=m;}}
             if(choice<0){finish("You won!",true);return;}commit(choice/64,choice%64,false);
         }
         void click(int x,int y,int b){
-            if(inside(x,y,25,547,310,44)){invite();ping(1);return;}
+            held=hover=-1;
+            if(inside(x,y,25,547,310,44)){
+                if(!remote()&&moves==0&&x>=195){shared=!shared;message="";}
+                else invite();
+                ping(1);return;
+            }
             if(!remote()&&moves==0&&inside(x,y,14,503,332,38)){
+                if(x<180&&shared)return;
                 if(x<180)difficulty=(difficulty+1)%3;
-                else if(this instanceof Fences f)f.size=f.size==5?7:5;
+                else if(this instanceof Fences f)f.size=f.size==5?7:f.size==7?3:5;
                 else{clockChoice=(clockChoice+1)%seconds.length;lightTime=darkTime=seconds[clockChoice];}
                 ping(1);return;
             }
-            if(!inside(x,y,12,123,336,336)||!ready()||turn!=local)return;
+            if(!inside(x,y,12,123,336,336)||!ready()||!myTurn())return;
             int i=visible((x-12)/42+8*((y-123)/42));
             if(sel>=0&&valid(sel,i)){
                 if(this instanceof Chess c&&Math.abs(cells[sel])==1&&(row(i)==0||row(i)==7))c.pending=i;
                 else commit(sel,i,true);
             }
-            else if(selectable(i)){sel=i==sel?-1:i;message="";ping(1);}
+            else if(selectable(i)){held=i;sel=i==sel?-1:i;message="";ping(1);}
             else sel=-1;
         }
         boolean selectable(int i){return cells[i]*turn>0;}
         int visible(int i){return local>0?i:63-i;}
         int squareColor(int i){return (col(i)+row(i))%2==1?0x4c7891:0xcde0df;}
         void draw(Graphics2D g){
-            String who=waiting?"Invitation sent":turn==local?"Your turn":remote()?peer+"’s turn":"CPU thinking";
+            String who=shared?sideName(turn)+" to move":waiting?"Invitation sent":turn==local?"Your turn":remote()?peer+"’s turn":"CPU thinking";
             boundedText(g,who,180,79,20,284,turn==local&&!waiting?WHITE:DIM);
             if(!done&&!waiting){
                 int r=round(4+1.7*Math.sin(age*5));
                 dot(g,20,72,r,turn==local?MINT:accent);
                 dot(g,340,72,r,turn==local?MINT:accent);
             }
-            String side=this instanceof Fences?(local==1?"You play green":"You play red"):(local==1?"You play light":"You play dark");
+            String side=shared?"Pass & play":this instanceof Fences?(local==1?"You play green":"You play red"):(local==1?"You play light":"You play dark");
             text(g,side+"    /    Move "+(moves+1),180,104,13,accent);
-            drawBoard(g);
-            text(g,message.isEmpty()?rules():message,180,493,13,DIM);
+            drawBoard(g);preview(g);balance(g);
+            boundedText(g,message.isEmpty()?rules():message,180,494,13,334,DIM);
             if(remote())boundedText(g,"Playing with "+peer,180,524,13,315,MINT);
             else if(moves==0){
-                button(g,16,505,156,33,"CPU • "+levels[difficulty]+"  ›",SLATE);
+                button(g,16,505,156,33,shared?"Two players":"CPU • "+levels[difficulty]+"  ›",SLATE);
                 button(g,184,505,160,33,this instanceof Fences f?f.size+" × "+f.size+"  ›":clockChoice==0?"No clock  ›":timer(seconds[clockChoice])+" each  ›",SLATE);
-            }else text(g,levels[difficulty]+(clockChoice>0&&!(this instanceof Fences)?"    "+timer(lightTime)+"  /  "+timer(darkTime):" CPU"),180,525,14,MINT);
-            button(g,25,547,310,43,remote()?(waiting?"Cancel invite":"Leave match"):"Invite a friend",SLATE);
+            }else text(g,(shared?"Local":levels[difficulty]+" CPU")+(clockChoice>0&&!(this instanceof Fences)?"    "+timer(lightTime)+"  /  "+timer(darkTime):""),180,525,14,MINT);
+            if(!remote()&&moves==0){
+                button(g,25,547,165,43,"Invite a friend",SLATE);
+                button(g,195,547,140,43,shared?"Switch to CPU":"Pass & play",accent);
+            }else button(g,25,547,310,43,remote()?(waiting?"Cancel invite":"Leave match"):"Invite a friend",SLATE);
             ending(g,moves+" moves");
         }
         void squares(Graphics2D g){
             for(int i=0;i<64;i++){
                 int x=12+col(visible(i))*42,y=123+row(visible(i))*42;
                 rect(g,x,y,42,42,sel==i?GOLD:squareColor(i));
-                if(sel>=0&&turn==local&&valid(sel,i)){
+                if(sel>=0&&myTurn()&&valid(sel,i)){
+                    boolean unsafe=this instanceof Chess c&&!remote()&&!shared&&c.underAttack(sel,i);
                     if(cells[i]==0){
-                        dot(g,x+21,y+21,7+round(1.5*Math.sin(age*6)),0x126555);
-                        dot(g,x+21,y+21,4,0x74f4b6);
+                        dot(g,x+21,y+21,7+round(1.5*Math.sin(age*6)),unsafe?0x8a461b:0x126555);
+                        dot(g,x+21,y+21,4,unsafe?GOLD:0x74f4b6);
                     }
-                    else{color(g,CORAL);g.setStroke(new BasicStroke(3));g.drawOval(x+2,y+2,38,38);}
+                    else{color(g,unsafe?GOLD:CORAL);g.setStroke(new BasicStroke(3));g.drawOval(x+2,y+2,38,38);}
                 }
             }
         }
-        void victory(int side){finish(side==local?"You won!":side==0?"Draw":"Match lost",side==local);}
+        void victory(int side){finish(shared&&side!=0?sideName(side)+" wins!":side==local?"You won!":side==0?"Draw":"Match lost",side==local);}
     }
     final class Draughts extends Board{
-        int forced,stale,from,to,jumped,pieceBefore;
+        int forced,stale,from,to,jumped,pieceBefore,chain;
         final Map<String,Integer> repetitions=new HashMap<>();
         void reset(){
-            super.reset();accent=CORAL;forced=from=to=-1;stale=jumped=pieceBefore=0;
+            super.reset();accent=CORAL;forced=from=to=-1;chain=stale=jumped=pieceBefore=0;
             for(int i=0;i<64;i++)if((row(i)+col(i))%2==1)cells[i]=i<24?-1:i>=40?1:0;
             repetitions.clear();remember();
         }
@@ -1915,9 +2484,10 @@ public final class Games {
             return false;
         }
         String rules(){
-            if(forced>=0)return turn==local?"Finish the jump with the same piece.":"Opponent continues the jump.";
-            if(turn!=local)return captureRequired()?"Opponent must capture.":"Waiting for a move.";
-            return captureRequired()?"Capture required. Tap a marked piece.":"Tap a piece and an empty square.";
+            if(forced>=0)return myTurn()?"Jump × "+chain+"    •    Keep going with this piece!":"Opponent continues the jump.";
+            if(chain>1&&age-playedAt<1.7)return chain+" captures in one turn!";
+            if(!myTurn())return captureRequired()?"Opponent must capture.":"Waiting for a move.";
+            return captureRequired()?"Capture required. Tap a marked piece.":"Tap or drag to move. Kings are worth two.";
         }
         boolean selectable(int i){
             if(cells[i]*turn<=0)return false;
@@ -1927,9 +2497,9 @@ public final class Games {
             return false;
         }
         void click(int x,int y,int b){
-            if(forced>=0&&inside(x,y,12,123,336,336)&&ready()&&turn==local){
+            if(forced>=0&&inside(x,y,12,123,336,336)&&ready()&&myTurn()){
                 int i=visible((x-12)/42+8*((y-123)/42));
-                sel=forced;
+                sel=forced;held=i==forced?forced:-1;hover=-1;
                 if(valid(forced,i))commit(forced,i,true);
                 return; // A mis-tap cannot cancel or switch a mandatory continuation.
             }
@@ -1968,6 +2538,7 @@ public final class Games {
         }
         void apply(int a,int b){
             boolean take=jump(a,b),man=Math.abs(cells[a])==1,king=(turn==1?row(b)==0:row(b)==7)&&man;
+            chain=take?(forced>=0?chain+1:1):0;
             from=a;to=b;pieceBefore=cells[a];jumped=take?cells[(a+b)/2]:0;
             cells[b]=king?turn*2:cells[a];cells[a]=0;forced=-1;
             if(take||man){stale=0;repetitions.clear();}else stale++;
@@ -1981,12 +2552,12 @@ public final class Games {
         }
         void drawBoard(Graphics2D g){
             squares(g);
-            boolean mark=sel<0&&turn==local&&ready()&&captureRequired();
+            boolean mark=sel<0&&myTurn()&&ready()&&captureRequired();
             double t=done||to<0?1:clamp((age-playedAt)/(jumped!=0?.255:.175),0,1);
             for(int i=0;i<64;i++)if(cells[i]!=0){
                 int x=px(i),y=py(i);
                 if(mark&&canJump(i)){color(g,GOLD);g.setStroke(new BasicStroke(2.6f));g.drawOval(x-19,y-19,38,38);}
-                if(i!=to||t>=1)disk(g,x,y,cells[i],i==sel?3:0);
+                if((held!=i||hover<0)&&(i!=to||t>=1))disk(g,x,y,cells[i],i==sel?3:0);
             }
             if(to<0)return;
             if(t<1){
@@ -2025,7 +2596,7 @@ public final class Games {
         final double[] claimedAt=new double[49];
         void reset(){super.reset();light=dark=closedNow=0;lastEdge=-1;Arrays.fill(edges,0);Arrays.fill(claim,0);Arrays.fill(claimedAt,-10);accent=GOLD;}
         String rules(){
-            if(closedNow>0&&age-playedAt<2)return (closedNow==2?"Double pen!  ":"Pen closed!  ")+(turn==local?"Take another turn.":"Opponent plays again.");
+            if(closedNow>0&&age-playedAt<2)return (closedNow==2?"Double pen!  ":"Pen closed!  ")+(myTurn()?"Take another turn.":"Opponent plays again.");
             return "Tap a fence. Close a pen for another turn.";
         }
         boolean valid(int a,int b){return a==b&&a>=0&&a<half()*2&&edges[a]==0;}
@@ -2033,8 +2604,37 @@ public final class Games {
             int x=i%size,y=i/size,z=half()+x+y*(size+1);
             return Math.abs(edges[i])+Math.abs(edges[i+size])+Math.abs(edges[z])+Math.abs(edges[z+1]);
         }
-        void compute(){legal.clear();for(int i=0;i<half()*2;i++)if(edges[i]==0)legal.add(i*64+i%64);}
+        // In the last eleven moves each subset of open fences is a complete
+        // position. Captures keep the turn; all other moves swap perspectives.
+        final int[] bit=new int[112],missing=new int[49];
+        final int[] margin=new int[2048];
+        int openMask;
+        void compute(){
+            legal.clear();openMask=0;
+            for(int i=0;i<half()*2;i++)if(edges[i]==0)legal.add(i*64+i%64);
+            if(difficulty<2||legal.size()>11)return;
+            Arrays.fill(bit,0);
+            for(int i=0;i<legal.size();i++)bit[legal.get(i)/64]=1<<i;
+            openMask=(1<<legal.size())-1;
+            for(int i=0;i<size*size;i++){
+                int side=half()+i%size+i/size*(size+1);
+                missing[i]=bit[i]|bit[i+size]|bit[side]|bit[side+1];
+            }
+            Arrays.fill(margin,-99);margin[0]=0;
+        }
+        int outcome(int mask,int chosen){
+            int take=0;
+            for(int i=0;i<size*size;i++)if((mask&missing[i])==chosen)take++;
+            int next=mask^chosen;
+            if(margin[next]==-99){
+                int best=-99;
+                for(int m=next;m!=0;m&=m-1)best=Math.max(best,outcome(next,Integer.lowestOneBit(m)));
+                margin[next]=best;
+            }
+            return take>0?take+margin[next]:-margin[next];
+        }
         int evaluate(int a,int b){
+            if(difficulty==2&&openMask!=0&&bit[a]!=0)return 100*outcome(openMask,bit[a])+rnd.nextInt(5);
             int total=rnd.nextInt(20);edges[a]=turn;
             for(int i=0;i<size*size;i++)if(claim[i]==0){int z=count(i);if(z==4)total+=100;if(z==3)total-=difficulty==2?69:27;if(z==2&&difficulty==2)total-=12;}
             edges[a]=0;return total;
@@ -2049,7 +2649,7 @@ public final class Games {
         }
         void click(int x,int y,int b){
             if(y>490){super.click(x,y,b);return;}
-            if(!ready()||turn!=local)return;
+            if(!ready()||!myTurn())return;
             int hit=-1;double dist=19;
             int s=stride();
             for(int i=0;i<2*half();i++)if(edges[i]==0){
@@ -2071,6 +2671,10 @@ public final class Games {
                 rect(g,x-9,y-5,4,4,INK);rect(g,x+5,y-5,4,4,INK);rect(g,x-6,y+2,12,6,WHITE);
             }
             int s=stride();
+            for(int i=0;i<size*size;i++)if(claim[i]==0&&count(i)==3){
+                int x=30+s/2+i%size*s,y=145+s/2+i/size*s;
+                dot(g,x,y,12+round(Math.sin(age*5)),0x926626);text(g,"+1",x,y+4,12,GOLD);
+            }
             for(int i=0;i<half()*2;i++){
                 boolean h=i<half();int a=30+s*(h?i%size:(i-half())%(size+1)),d=145+s*(h?i/size:(i-half())/(size+1));
                 int span=i==lastEdge&&!done?round(s*(1-Math.pow(1-clamp((age-playedAt)/.22,0,1),3))):s;
@@ -2141,12 +2745,15 @@ public final class Games {
         }
         String rules(){
             if(sel>=0){
-                int n=0;for(int i=0;i<64;i++)if(valid(sel,i))n++;
-                return pieceNames[Math.abs(cells[sel])]+" on "+squareName(sel)+"    /    "+
-                        (n==0?"No legal moves":n+(n==1?" legal move":" legal moves"));
+                int n=0;boolean warn=false;
+                for(int i=0;i<64;i++)if(valid(sel,i)){
+                    n++;if(!remote()&&!shared&&underAttack(sel,i))warn=true;
+                }
+                return pieceNames[Math.abs(cells[sel])]+" "+squareName(sel)+"   /   "+
+                        (n==0?"No legal moves":n+(n==1?" legal move":" legal moves"))+(warn?"   •   Gold = attacked":"");
             }
-            if(check)return turn==local?"Check. Protect your king.":"Check!";
-            return notation.isEmpty()?"Tap a piece to see legal moves.":notation;
+            if(check)return myTurn()?"Check. Protect your king.":"Check!";
+            return notation.isEmpty()?"Tap or drag a piece to see legal moves.":notation;
         }
         boolean ray(int a,int b){
             int dx=Integer.signum(col(b)-col(a)),dy=Integer.signum(row(b)-row(a));
@@ -2169,6 +2776,16 @@ public final class Games {
         boolean attacked(int sq,int by){
             for(int a=0;a<64;a++)if(cells[a]*by>0&&reaches(a,sq))return true;
             return false;
+        }
+        boolean underAttack(int a,int b){
+            // Called only for legal moves. Vacating a file can expose a new attack.
+            if(Math.abs(cells[a])==6)return false;
+            int cap=Math.abs(cells[a])==1&&b==ep?b+8*turn:b;
+            int old=cells[a],victim=cells[cap];
+            cells[a]=cells[cap]=0;cells[b]=old;
+            boolean threat=attacked(b,-turn);
+            cells[a]=old;cells[b]=0;cells[cap]=victim;
+            return threat;
         }
         int king(int side){for(int i=0;i<64;i++)if(cells[i]==6*side)return i;return -1;}
         boolean valid(int a,int b){
@@ -2223,7 +2840,7 @@ public final class Games {
             lastTo=b;turn=-turn;check=attacked(king(turn),-turn);
             compute();
             if(legal.isEmpty()){
-                if(check){victory(-turn);result=turn==local?"Checkmate. You lost":"Checkmate!";}
+                if(check){victory(-turn);if(!shared)result=turn==local?"Checkmate. You lost":"Checkmate!";}
                 else{victory(0);result="Stalemate";}
             }else if(deadMaterial()||quiet>=100||remember()>=3)victory(0);
         }
@@ -2306,7 +2923,7 @@ public final class Games {
                 int labelColor=(col(i)+row(i))%2==0?0x3e5767:WHITE;
                 if(x==12)tag(g,""+(8-row(i)),x+1,y+8,8,labelColor);
                 if(y==417)tag(g,""+(char)('a'+col(i)),x+35,y+40,8,labelColor);
-                if(cells[i]==0||t<1&&(i==lastTo||i==rookTo))continue;
+                if(cells[i]==0||t<1&&(i==lastTo||i==rookTo)||held==i&&hover>=0)continue;
                 if(check&&cells[i]==turn*6)dot(g,x+21,y+21,18+round(Math.sin(age*8)),CORAL);
                 int lift=i==sel?3+round(Math.sin(age*6)):0;
                 piece(g,cells[i],x,y,lift);

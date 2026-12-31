@@ -1,0 +1,524 @@
+{
+  "columns": 8,
+  "rows": 8,
+  "origin": "top-left",
+  "cell_sizes": [
+    16,
+    32,
+    64
+  ],
+  "icons": [
+    {
+      "name": "heart",
+      "emoji": "❤️",
+      "file": "heart.png",
+      "index": 0,
+      "column": 0,
+      "row": 0
+    },
+    {
+      "name": "skull",
+      "emoji": "💀",
+      "file": "skull.png",
+      "index": 1,
+      "column": 1,
+      "row": 0
+    },
+    {
+      "name": "sob",
+      "emoji": "😭",
+      "file": "sob.png",
+      "index": 2,
+      "column": 2,
+      "row": 0
+    },
+    {
+      "name": "joy",
+      "emoji": "😂",
+      "file": "joy.png",
+      "index": 3,
+      "column": 3,
+      "row": 0
+    },
+    {
+      "name": "holding_back_tears",
+      "emoji": "🥹",
+      "file": "holding_back_tears.png",
+      "index": 4,
+      "column": 4,
+      "row": 0
+    },
+    {
+      "name": "pleading_face",
+      "emoji": "🥺",
+      "file": "pleading_face.png",
+      "index": 5,
+      "column": 5,
+      "row": 0
+    },
+    {
+      "name": "heart_eyes",
+      "emoji": "😍",
+      "file": "heart_eyes.png",
+      "index": 6,
+      "column": 6,
+      "row": 0
+    },
+    {
+      "name": "smiling_face_with_hearts",
+      "emoji": "🥰",
+      "file": "smiling_face_with_hearts.png",
+      "index": 7,
+      "column": 7,
+      "row": 0
+    },
+    {
+      "name": "slight_smile",
+      "emoji": "🙂",
+      "file": "slight_smile.png",
+      "index": 8,
+      "column": 0,
+      "row": 1
+    },
+    {
+      "name": "grin",
+      "emoji": "😁",
+      "file": "grin.png",
+      "index": 9,
+      "column": 1,
+      "row": 1
+    },
+    {
+      "name": "sunglasses",
+      "emoji": "😎",
+      "file": "sunglasses.png",
+      "index": 10,
+      "column": 2,
+      "row": 1
+    },
+    {
+      "name": "smirk",
+      "emoji": "😏",
+      "file": "smirk.png",
+      "index": 11,
+      "column": 3,
+      "row": 1
+    },
+    {
+      "name": "neutral_face",
+      "emoji": "😐",
+      "file": "neutral_face.png",
+      "index": 12,
+      "column": 4,
+      "row": 1
+    },
+    {
+      "name": "rolling_eyes",
+      "emoji": "🙄",
+      "file": "rolling_eyes.png",
+      "index": 13,
+      "column": 5,
+      "row": 1
+    },
+    {
+      "name": "thinking",
+      "emoji": "🤔",
+      "file": "thinking.png",
+      "index": 14,
+      "column": 6,
+      "row": 1
+    },
+    {
+      "name": "flushed",
+      "emoji": "😳",
+      "file": "flushed.png",
+      "index": 15,
+      "column": 7,
+      "row": 1
+    },
+    {
+      "name": "cry",
+      "emoji": "😢",
+      "file": "cry.png",
+      "index": 16,
+      "column": 0,
+      "row": 2
+    },
+    {
+      "name": "pensive",
+      "emoji": "😔",
+      "file": "pensive.png",
+      "index": 17,
+      "column": 1,
+      "row": 2
+    },
+    {
+      "name": "rage",
+      "emoji": "😡",
+      "file": "rage.png",
+      "index": 18,
+      "column": 2,
+      "row": 2
+    },
+    {
+      "name": "face_with_symbols_over_mouth",
+      "emoji": "🤬",
+      "file": "face_with_symbols_over_mouth.png",
+      "index": 19,
+      "column": 3,
+      "row": 2
+    },
+    {
+      "name": "open_mouth",
+      "emoji": "😮",
+      "file": "open_mouth.png",
+      "index": 20,
+      "column": 4,
+      "row": 2
+    },
+    {
+      "name": "scream",
+      "emoji": "😱",
+      "file": "scream.png",
+      "index": 21,
+      "column": 5,
+      "row": 2
+    },
+    {
+      "name": "melting_face",
+      "emoji": "🫠",
+      "file": "melting_face.png",
+      "index": 22,
+      "column": 6,
+      "row": 2
+    },
+    {
+      "name": "dizzy_face",
+      "emoji": "😵",
+      "file": "dizzy_face.png",
+      "index": 23,
+      "column": 7,
+      "row": 2
+    },
+    {
+      "name": "wink",
+      "emoji": "😉",
+      "file": "wink.png",
+      "index": 24,
+      "column": 0,
+      "row": 3
+    },
+    {
+      "name": "stuck_out_tongue_winking_eye",
+      "emoji": "😜",
+      "file": "stuck_out_tongue_winking_eye.png",
+      "index": 25,
+      "column": 1,
+      "row": 3
+    },
+    {
+      "name": "sweat_smile",
+      "emoji": "😅",
+      "file": "sweat_smile.png",
+      "index": 26,
+      "column": 2,
+      "row": 3
+    },
+    {
+      "name": "rofl",
+      "emoji": "🤣",
+      "file": "rofl.png",
+      "index": 27,
+      "column": 3,
+      "row": 3
+    },
+    {
+      "name": "nerd",
+      "emoji": "🤓",
+      "file": "nerd.png",
+      "index": 28,
+      "column": 4,
+      "row": 3
+    },
+    {
+      "name": "partying_face",
+      "emoji": "🥳",
+      "file": "partying_face.png",
+      "index": 29,
+      "column": 5,
+      "row": 3
+    },
+    {
+      "name": "sleeping",
+      "emoji": "😴",
+      "file": "sleeping.png",
+      "index": 30,
+      "column": 6,
+      "row": 3
+    },
+    {
+      "name": "exploding_head",
+      "emoji": "🤯",
+      "file": "exploding_head.png",
+      "index": 31,
+      "column": 7,
+      "row": 3
+    },
+    {
+      "name": "innocent",
+      "emoji": "😇",
+      "file": "innocent.png",
+      "index": 32,
+      "column": 0,
+      "row": 4
+    },
+    {
+      "name": "smiling_imp",
+      "emoji": "😈",
+      "file": "smiling_imp.png",
+      "index": 33,
+      "column": 1,
+      "row": 4
+    },
+    {
+      "name": "clown",
+      "emoji": "🤡",
+      "file": "clown.png",
+      "index": 34,
+      "column": 2,
+      "row": 4
+    },
+    {
+      "name": "ghost",
+      "emoji": "👻",
+      "file": "ghost.png",
+      "index": 35,
+      "column": 3,
+      "row": 4
+    },
+    {
+      "name": "cold_face",
+      "emoji": "🥶",
+      "file": "cold_face.png",
+      "index": 36,
+      "column": 4,
+      "row": 4
+    },
+    {
+      "name": "hot_face",
+      "emoji": "🥵",
+      "file": "hot_face.png",
+      "index": 37,
+      "column": 5,
+      "row": 4
+    },
+    {
+      "name": "kissing_heart",
+      "emoji": "😘",
+      "file": "kissing_heart.png",
+      "index": 38,
+      "column": 6,
+      "row": 4
+    },
+    {
+      "name": "shushing_face",
+      "emoji": "🤫",
+      "file": "shushing_face.png",
+      "index": 39,
+      "column": 7,
+      "row": 4
+    },
+    {
+      "name": "broken_heart",
+      "emoji": "💔",
+      "file": "broken_heart.png",
+      "index": 40,
+      "column": 0,
+      "row": 5
+    },
+    {
+      "name": "orange_heart",
+      "emoji": "🧡",
+      "file": "orange_heart.png",
+      "index": 41,
+      "column": 1,
+      "row": 5
+    },
+    {
+      "name": "yellow_heart",
+      "emoji": "💛",
+      "file": "yellow_heart.png",
+      "index": 42,
+      "column": 2,
+      "row": 5
+    },
+    {
+      "name": "green_heart",
+      "emoji": "💚",
+      "file": "green_heart.png",
+      "index": 43,
+      "column": 3,
+      "row": 5
+    },
+    {
+      "name": "blue_heart",
+      "emoji": "💙",
+      "file": "blue_heart.png",
+      "index": 44,
+      "column": 4,
+      "row": 5
+    },
+    {
+      "name": "purple_heart",
+      "emoji": "💜",
+      "file": "purple_heart.png",
+      "index": 45,
+      "column": 5,
+      "row": 5
+    },
+    {
+      "name": "pink_heart",
+      "emoji": "🩷",
+      "file": "pink_heart.png",
+      "index": 46,
+      "column": 6,
+      "row": 5
+    },
+    {
+      "name": "black_heart",
+      "emoji": "🖤",
+      "file": "black_heart.png",
+      "index": 47,
+      "column": 7,
+      "row": 5
+    },
+    {
+      "name": "thumbsup",
+      "emoji": "👍",
+      "file": "thumbsup.png",
+      "index": 48,
+      "column": 0,
+      "row": 6
+    },
+    {
+      "name": "thumbsdown",
+      "emoji": "👎",
+      "file": "thumbsdown.png",
+      "index": 49,
+      "column": 1,
+      "row": 6
+    },
+    {
+      "name": "wave",
+      "emoji": "👋",
+      "file": "wave.png",
+      "index": 50,
+      "column": 2,
+      "row": 6
+    },
+    {
+      "name": "pray",
+      "emoji": "🙏",
+      "file": "pray.png",
+      "index": 51,
+      "column": 3,
+      "row": 6
+    },
+    {
+      "name": "eyes",
+      "emoji": "👀",
+      "file": "eyes.png",
+      "index": 52,
+      "column": 4,
+      "row": 6
+    },
+    {
+      "name": "fire",
+      "emoji": "🔥",
+      "file": "fire.png",
+      "index": 53,
+      "column": 5,
+      "row": 6
+    },
+    {
+      "name": "sparkles",
+      "emoji": "✨",
+      "file": "sparkles.png",
+      "index": 54,
+      "column": 6,
+      "row": 6
+    },
+    {
+      "name": "100",
+      "emoji": "💯",
+      "file": "100.png",
+      "index": 55,
+      "column": 7,
+      "row": 6
+    },
+    {
+      "name": "white_check_mark",
+      "emoji": "✅",
+      "file": "white_check_mark.png",
+      "index": 56,
+      "column": 0,
+      "row": 7
+    },
+    {
+      "name": "x",
+      "emoji": "❌",
+      "file": "x.png",
+      "index": 57,
+      "column": 1,
+      "row": 7
+    },
+    {
+      "name": "warning",
+      "emoji": "⚠️",
+      "file": "warning.png",
+      "index": 58,
+      "column": 2,
+      "row": 7
+    },
+    {
+      "name": "speech_balloon",
+      "emoji": "💬",
+      "file": "speech_balloon.png",
+      "index": 59,
+      "column": 3,
+      "row": 7
+    },
+    {
+      "name": "tada",
+      "emoji": "🎉",
+      "file": "tada.png",
+      "index": 60,
+      "column": 4,
+      "row": 7
+    },
+    {
+      "name": "gift",
+      "emoji": "🎁",
+      "file": "gift.png",
+      "index": 61,
+      "column": 5,
+      "row": 7
+    },
+    {
+      "name": "crown",
+      "emoji": "👑",
+      "file": "crown.png",
+      "index": 62,
+      "column": 6,
+      "row": 7
+    },
+    {
+      "name": "zap",
+      "emoji": "⚡",
+      "file": "zap.png",
+      "index": 63,
+      "column": 7,
+      "row": 7
+    }
+  ]
+}

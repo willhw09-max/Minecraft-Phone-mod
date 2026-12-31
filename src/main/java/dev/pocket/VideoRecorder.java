@@ -53,7 +53,7 @@ final class VideoRecorder implements AutoCloseable {
         try{
             Files.createDirectories(directory);
             try(var paths=Files.list(directory)){
-                clips=paths.filter(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)&&p.getFileName().toString().endsWith(".avi"))
+                clips=paths.filter(p->!p.getFileName().toString().startsWith(".import-")&&Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)&&p.getFileName().toString().endsWith(".avi"))
                     .sorted(Comparator.comparing((Path p)->p.getFileName().toString()).reversed()).limit(100).toList();
             }
         }catch(IOException ignored){}

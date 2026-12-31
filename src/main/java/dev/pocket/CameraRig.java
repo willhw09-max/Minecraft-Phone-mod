@@ -26,7 +26,8 @@ final class CameraRig {
     }
     boolean ready(CameraType current,CameraType desired){return desired==null||owned==desired&&current==desired;}
     static CameraType desired(Phone p){
-        if(p.callGameVideo())return p.callSelfie?CameraType.THIRD_PERSON_FRONT:CameraType.FIRST_PERSON;
+        // FaceTime's front portrait is independent. Rear captures the player's current view.
+        if(p.callGameVideo())return null;
         if(p.page.equals("Camera")&&p.selfie)return CameraType.THIRD_PERSON_FRONT;
         return null;
     }

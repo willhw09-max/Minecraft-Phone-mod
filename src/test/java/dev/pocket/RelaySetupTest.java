@@ -67,7 +67,7 @@ public final class RelaySetupTest {
             check(p.get("digits").equals("2024105"),"invite cannot become number");
             p.key(86,true," 123 4567 ");check(p.get("digits").equals("1234567"),"keyboard paste");
             p.key(86,true,"12345678");check(p.get("digits").equals("1234567"),"long number rejected");
-            press(p,174,91);check(p.page.equals("Wi-Fi"),"offline setup");press(p,165,408);
+            press(p,174,91);check(p.page.equals("Wi-Fi"),"offline setup");press(p,175,477);press(p,165,408);
             p.clipboard=()->DEMO;
             press(p,150,423);draw(p);
             check(has(p,244,480)&&p.net.status.equals("Offline"),"review before joining");
@@ -77,7 +77,7 @@ public final class RelaySetupTest {
             press(p,150,423);draw(p);check(!has(p,244,480),"wrong player declined");
             p.clipboard=()->DEMO;press(p,130,423);p.back();draw(p);
             check(p.page.equals("Wi-Fi")&&!has(p,244,480),"back dismisses the invite review first");
-            press(p,130,423);p.home();p.open("Wi-Fi");press(p,165,408);draw(p);
+            press(p,130,423);p.home();p.open("Wi-Fi");press(p,175,477);press(p,165,408);draw(p);
             check(!has(p,244,480),"leaving Wi-Fi cancels review before next tick");
             press(p,130,423);press(p,77,480);draw(p);
             check(!has(p,244,480)&&!SavedRelay.exists(folder,PLAYER),"cancel does not save");
@@ -86,7 +86,7 @@ public final class RelaySetupTest {
     // Simulate only the host control screen. HostTest exercises the actual hosting process.
     private static void hostScreen(Path folder)throws Exception{
         try(Phone p=new Phone(folder,PLAYER)){
-            p.home();p.open("Wi-Fi");press(p,165,408);draw(p);
+            p.home();p.open("Wi-Fi");press(p,175,477);press(p,165,408);draw(p);
             var ui=p.networkUI;
             for(var field:java.util.Map.of("hosting",(Object)true,"endpoint","192.168.1.2:24751","hostPin","ff".repeat(32)).entrySet()){
                 var f=NetworkUI.class.getDeclaredField(field.getKey());f.setAccessible(true);f.set(ui,field.getValue());
@@ -116,7 +116,7 @@ public final class RelaySetupTest {
         String pin=Wire.fingerprint(ks.getCertificate("test"));
         try(Relay relay=new Relay(server,loop,0,tls);Phone p=new Phone(profile,PLAYER)){
             Thread.startVirtualThread(relay::run);
-            p.home();p.open("Wi-Fi");press(p,165,408);p.clipboard=()->"pocket-tls1|"+HOST+"|"+relay.port()+"|"+PLAYER+"|"+token+"|"+pin;
+            p.home();p.open("Wi-Fi");press(p,175,477);press(p,165,408);p.clipboard=()->"pocket-tls1|"+HOST+"|"+relay.port()+"|"+PLAYER+"|"+token+"|"+pin;
             press(p,140,421);press(p,242,480);
             until(p,()->p.net.online,"joined pinned TLS relay");
             String number=p.net.number;

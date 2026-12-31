@@ -79,7 +79,7 @@ public final class MusicUITest {
                     "only locally decodable files in the dedicated directory");
             check(music.catalogStatus().contains("2 unsupported"),"corrupt and unsupported file count");
             draw(music,phone);check(phone.limit==0,"short list does not scroll");
-            tap(music,phone,80,MusicUI.TOP+20);
+            tap(music,phone,80,231+20);
             await(()->music.snapshot().duration()>0,"selected WAV decoded");
             check(music.snapshot().path().equals(first.toAbsolutePath()),"first local track selected");
             check(Math.abs(music.snapshot().duration()-2.0)<.01,"duration from decoded WAV");
@@ -91,13 +91,13 @@ public final class MusicUITest {
             tap(music,phone,180,235);check(!music.snapshot().playing()&&!last.get().playing,"pause control");
             tap(music,phone,250,195);check(music.snapshot().position()>1.3&&music.snapshot().position()<1.6,"seek control");
             tap(music,phone,180,235);check(music.snapshot().playing(),"resume control");
-            tap(music,phone,104,275);check(music.snapshot().volume()==0&&last.get().volume==0,"mute edge");
-            tap(music,phone,276,275);check(music.snapshot().volume()==100&&last.get().volume==100,"max volume edge");
-            tap(music,phone,330,195);check(!music.snapshot().playing(),"seek to end stops player");
+            tap(music,phone,104,297);check(music.snapshot().volume()==0&&last.get().volume==0,"mute edge");
+            tap(music,phone,267,297);check(music.snapshot().volume()==100&&last.get().volume==100,"max volume edge");
+            tap(music,phone,325,195);check(!music.snapshot().playing(),"seek to end stops player");
             tap(music,phone,180,235);check(last.get().position==0&&last.get().playing,"play again from end");
             music.pause();check(!last.get().playing,"focus-loss pause call");
             SilentPlayer old=last.get();
-            tap(music,phone,80,MusicUI.TOP+MusicUI.ROW+20);
+            tap(music,phone,80,384+54+20);
             await(()->music.snapshot().duration()>0&&music.snapshot().path().equals(second.toAbsolutePath()),"second track opened");
             check(old.closed,"previous track closed on selection");
             music.close();check(last.get().closed&&music.snapshot().path()==null&&!music.snapshot().playing(),"page/world exit closes local playback");

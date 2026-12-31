@@ -32,4 +32,4 @@ The frame counts describe the local relay test. They do not measure display refr
 
 The previews are direct phone renders from temporary profiles. No Minecraft window, real webcam, microphone, live shader pack, internet call or public server was used for validation. The results cannot establish real GPU frame rate, shader appearance, audio quality or reachability through another network. Neither profile was modified and no public relay was deployed.
 
-Use one matching client JAR. Open the [installation guide](README.md) or the [feature guide](CHANGES.md).
+Use one matching client JAR. Open the [installation guide](../../README.md) or the [feature guide](changes-through-1.10.md).

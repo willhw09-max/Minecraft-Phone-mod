@@ -31,11 +31,11 @@ public final class FaceTimeCameraTest {
             tap(p,247,461);
             check(!p.callSelfie&&!p.selfie&&!p.net.camera,"flip before sharing changes only call lens");
             tap(p,180,461);
-            check(p.callGameVideo()&&p.wantsCamera()&&!p.captureFront()&&CameraRig.desired(p)==rear,"explicit rear camera sharing");
+            check(p.callGameVideo()&&p.wantsCamera()&&!p.captureFront()&&CameraRig.desired(p)==null,"share the current view without overriding F5");
             long stale=p.net.captureSession();
             p.frame=new BufferedImage(20,20,BufferedImage.TYPE_INT_RGB);
             tap(p,247,461);
-            check(p.callSelfie&&!p.selfie&&p.captureFront()&&CameraRig.desired(p)==front,"in-call front flip does not alter photo selfie");
+            check(p.callSelfie&&!p.selfie&&p.captureFront()&&CameraRig.desired(p)==null,"in-call front flip does not alter photo selfie");
             check(p.frame==null&&p.net.captureSession()!=stale,"flip invalidates old preview/queued network generation");
             tap(p,180,461);
             check(!p.video()&&!p.wantsCamera()&&CameraRig.desired(p)==null,"stop camera releases rig");

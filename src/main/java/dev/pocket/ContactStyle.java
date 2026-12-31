@@ -21,6 +21,7 @@ final class ContactStyle {
         });
     }
     static boolean paint(Phone p,String name,int x,int y,int radius){
+        if(p.net.cloudMode&&!p.net.me.equals(name))return false;
         var portrait=SkinCache.face(name);
         if(portrait==null)return false;
         var g=p.g;

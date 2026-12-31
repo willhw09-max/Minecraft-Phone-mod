@@ -1,35 +1,33 @@
-# Pair two Pocket phones
+# Pair two phones
 
-Install Pocket 1.10.0 on both computers, choosing the JAR for each Minecraft version. You can play in different worlds or on different Minecraft servers. Neither server needs the mod.
+For two friends on the same home network or a private VPN, a pairing code lets the phones reach each other directly. Each of you can keep hosting your own phone. You can play in different worlds. Joining the same Minecraft server by itself doesn’t connect your computers.
 
-**Both PCs must already be able to reach each other.** Use the same trusted home network or a private VPN such as Tailscale that connects the two PCs. Joining the same Minecraft server alone won't connect your phones. Pocket doesn't create the VPN, use a public directory, configure your router or ask for a Wi-Fi password.
+If you’re in different places with no shared private network, use [Pocket Cloud](CLOUD.md) instead.
 
-## First time
+## The first time
 
-1. Press **K**, unlock the phone and open **Settings → Wi-Fi & calling** on both PCs. If you're signed in as a guest, leave that connection first. Existing hosts can keep their guests.
-2. On one phone tap **Create code**. Check the network address. Tap the address to switch networks if needed. Choose **Create & copy**. If you're already in paired mode, Create code copies it immediately.
-3. Send the **whole code** privately to that friend. It works once and expires in five minutes. Keep your phone online. You can cancel an unused code from this screen.
-4. Your friend copies it and taps **Paste code** in Wi-Fi. Check the name, number and network. Compare the fingerprint shown on their screen with yours under **My device**. They tap **Request pairing**.
-5. Compare the fingerprint on your request with the one on their waiting screen. If it matches your friend, tap **Approve** within 90 seconds. Both phones add each other as contacts. Open Messages or tap the contact to call.
+Both players need Pocket 1.11.0. Open **Settings → Wi-Fi & calling**. If the Cloud notice appears, tap **Stay offline** to reach private pairing. Leave any guest connection first.
 
-Repeat for each friend. Each phone can keep up to 64 pairings. You only see the friends you paired with. Their guests and other friends stay separate. A seven-digit number works for a saved contact. A name or number alone can't find someone on an unrelated relay.
+1. **On the first phone**, tap **Create code**. Choose the address on the network you share. Tap **Create & copy**. If you’re already hosting, the code copies straight away.
+2. Send the whole code privately to your friend. Keep the phone online. The code works once and expires after five minutes.
+3. **On the second phone**, copy the code and choose **Paste code**. Check the name, number and network. Compare the fingerprint with the first phone’s **My device** screen. Tap **Request pairing**.
+4. **Back on the first phone**, compare the fingerprint with your friend’s waiting screen. If it matches, choose **Approve** within 90 seconds.
 
-## Next time
+Both phones add the new contact. Open **Messages** or call from **Contacts**. Pair separately with each friend. A phone can remember up to 64 pairings. Your friend’s guests and other pairings stay separate.
 
-Turn on **Start with Minecraft** if you want the phone to start hosting on that address when Pocket loads. This is optional on each computer. Otherwise, use **Wi-Fi → Paired phones → Reconnect** and confirm the network. Both phones have to be online to send messages or call. Reconnecting can take up to a minute.
+## Coming back
 
-**Stop hosting** disconnects guests and paired friends and turns off automatic startup. Saved pairings stay on that computer. **Paired phones → friend → Forget phone** removes the local pairing and its local paired chat history. It can't erase copies on the other phone.
+Choose **Paired phones → Reconnect** and check the network. Allow up to a minute. For automatic hosting, enable **Start with Minecraft**. **Stop hosting** turns it off, disconnects guests and keeps your saved pairings.
 
-## If a friend stays offline
+To remove someone, choose **Paired phones → friend → Forget phone**. This also removes that paired chat from your local profile. It can’t erase what the other person saved.
 
-- Turn on the private VPN first if you use one. Check each PC selected the intended network. A guest Wi-Fi network may isolate devices.
-- The player who pasted the code connects to the one who created it. The creator can check the listening address and port under **My device**. The usual pairing port is TCP 24752. Keep access private.
-- If the creator's address, port, profile or key changed, forget the old pairing on both sides and exchange a new code. The same applies if only one person forgot the other.
-- A name, number or device already in use can prevent pairing. This includes old guest accounts on either relay. If a friend already has a guest account, they can still use that guest invite.
-- Both clients need a Minecraft Java runtime that includes keytool. If the saved network is unavailable, open Wi-Fi and select a reachable address again.
+## If your friend stays offline
 
-Paired phones support text, read receipts, photos, voice notes, game invites and one-to-one voice or video calls. For group calls, Snap or offline delivery through a running shared host, use **Guest invites & hosting** and have everyone join that host.
+- Make sure both players are online. If you use a private VPN, connect it first. Guest Wi-Fi may isolate devices.
+- The person pasting the code connects to the person who made it. Check the address and port in **My device** on the first phone. The usual pairing port is TCP 24752. Keep access private.
+- If a device key, address or port changed, check both profiles before forgetting a pairing. Back up any local messages you want to keep. If you pair again, use a fresh code.
+- If a name or number is already registered as a guest, use the existing guest invitation. Both computers need a Java installation with `keytool`.
 
-## Privacy
+A code includes your private network address, port, player name, Pocket number, fingerprint and a temporary secret. Clipboard history can retain it. Compare fingerprints with someone you know. A fingerprint identifies a device key. It doesn’t verify a Minecraft account.
 
-Only pair with trusted friends. The code includes a private network address, port, player name, number, device fingerprint and temporary secret. Clipboard history can retain it. A fingerprint identifies a device key and doesn't verify a Minecraft account. Both peers can see the connection address and save content. The mod stores pairings and a limited, unencrypted chat history in the local profile. Keep the profile folder private.
+[Group calls and private hosting](RELAY.md) · [Privacy](PRIVACY.md)

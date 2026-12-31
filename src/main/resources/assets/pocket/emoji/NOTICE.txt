@@ -1,0 +1,1 @@
+Google Noto Emoji images, Copyright Google LLC. Apache License 2.0. Source https://github.com/googlefonts/noto-emoji and Google Fonts Noto Emoji CDN. PNG artwork only. No Apple assets are included.

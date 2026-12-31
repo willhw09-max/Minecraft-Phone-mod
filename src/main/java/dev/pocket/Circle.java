@@ -172,6 +172,7 @@ final class Circle {
     }
     void draw(Phone p){
         sync(p);p.title(p.page);
+        if(p.net.cloudMode){p.privateFeature(p.page);return;}
         if(p.page.equals("Circle")){feed(p);return;}
         boolean map=p.page.equals("Find My");
         p.mid(map?"Share XYZ for up to 60 seconds":"Trusted friends within 16 blocks",180,104,-16,p.ink);

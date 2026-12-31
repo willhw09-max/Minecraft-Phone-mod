@@ -1,32 +1,32 @@
-# Calling across Minecraft servers
+# Calling a friend
 
-## Pocket 1.10.0 beta
+You can be mining in one world while your friend builds in another. What matters is how the phones are connected.
 
-Game video is available on both Minecraft builds. Physical webcam controls are available only on 26.3. Video resolution and sending rate can drop when encoding or the network falls behind. On a brief relay interruption, a caller may tap a callback banner after reconnecting. The recipient must answer again. A lost connection stops the mic and camera.
+| I want to… | Use |
+| --- | --- |
+| Call a friend over the internet without hosting | [Pocket Cloud](CLOUD.md) |
+| Connect two computers on a home network or private VPN | [Phone pairing](PAIRING.md) |
+| Have a group call, use Snap or leave a message while someone’s offline | [A shared private relay](RELAY.md) that stays running |
 
-Pocket starts offline unless you enable **Start with Minecraft**. Players in different worlds or Minecraft servers can [pair their own hosts](PAIRING.md) for one-to-one calls over a reachable private network. Each host connects only to approved friends. Guests cannot use that connection to reach the other host. For a group, join one shared in-game or standalone relay. See [setup and privacy](RELAY.md).
+## Add someone on Cloud
 
-Each relay assigns a persistent seven-digit number to each exact username. Calls require confirmed contacts. An invite authenticates a relay account. It provides no proof of Microsoft account ownership. Changing the host or the relay data folder can change your number and contact list. The relay operator can read messages and call media.
+1. Open **Phone → Keypad**. Next to **My number**, tap **Copy** and share it privately.
+2. On the other phone, open **Contacts → +**. Enter the seven digits and tap **Send contact request**.
+3. The request appears at the top of Contacts. Tap **Accept** if you know the sender. You can decline or block an unexpected request.
+4. Compare all eight groups of the safety code in person or through another trusted app. If every group matches, both of you can tap **The codes match**. Stop if the codes differ.
 
-Shared 1.10.0 relays support up to five people including you. Invitations reserve a seat. The current TCP transport uses JPEG up to 432 pixels on the long edge and 16 kHz mono PCM in 20 ms packets. Video targets 30 fps. The client prioritizes voice and controls, keeps the newest waiting frame per stream and budgets 2.7 MB/s for outbound video and attachments. Two local test clients exchanged synthetic video at approximately 29 frames per second. Performance over the internet and on physical cameras will vary.
+The safety code is for a conversation with a friend. It’s different from the one-time Discord code you use to sign in. Never share a sign-in code.
 
-## Keeping a network
+## Make a call
 
-Windows users who joined a standalone TLS relay from an invitation can choose **Save network** after connecting. The next session starts offline. Select **Saved network** and verify the host and fingerprint before joining. **Forget** removes the saved invite on this PC. The operator manages the account on the relay. In-game host sessions still require fresh invites.
+Tap a name in **Contacts** and choose **Call** or **FaceTime**. In a conversation, the phone and camera buttons do the same thing. Both players must be online for a Cloud call. You can call one person at a time on Cloud.
 
-## Proposed managed service
+Use **Numpad 1** to answer and **Numpad 2** to decline, or click the buttons on the incoming call. Tap the call timer to get back to the controls. Cloud video shows Minecraft. Check what’s on your screen before you share it.
 
-A future opt-in service would let friends join from different networks without operating a relay. Keep offline and self-hosted play available. Keep each private directory separate and require consent before transferring contacts.
+Putting the phone away can leave audio running. Tap mute or end the call before stepping away.
 
-**Accounts and numbers.** Use [system-browser authorization with PKCE](https://www.rfc-editor.org/rfc/rfc8252.html#section-6), individually revocable devices and OS credential storage. Bind numbers to durable account IDs so they survive name changes and device replacement. Never collect Minecraft session credentials. Require accepted contacts for presence and ringing. Include blocking, reporting and invite limits.
+## No sound or picture?
 
-**Media.** Use a maintained WebRTC SDK with Opus, adaptive video and regional selective forwarding units. Issue short-lived grants for accepted members. Enforce relay-only candidates using [TURN](https://www.rfc-editor.org/rfc/rfc8656.html), prefer UDP and offer TURN over TLS where UDP is blocked. Fail closed if relaying fails. This limits [address exposure to other players](https://www.rfc-editor.org/rfc/rfc8827.html#section-6.4). Operators still see connection metadata.
+Check that both phones use the same service, the contact request was accepted and no safety check is waiting. Check the mic and speaker buttons. A voice memo or video recording may already be using the microphone. If the game slows down, try **Settings → Display → Automatic**.
 
-**Trust.** [DTLS-SRTP](https://www.rfc-editor.org/rfc/rfc8827.html#section-6.5) protects each connection to the forwarding service. Treat that service as able to read media. Require a reviewed [SFrame implementation and group key management](https://www.rfc-editor.org/rfc/rfc9605.html#section-5) before claiming end-to-end media encryption. Keep capture opt-in and exclude credentials and media from logs.
-
-## Proposed release gates
-
-1. Run 100 call cycles with zero stale previews, unauthorized participants or capture after hang-up. Confirm offline mode sends no service traffic.
-2. Pilot two- and four-person calls across networks with blocked UDP, 3% loss and 100 ms round trips. Verify relay-only routing and continued audio under video congestion. Target first audio within two seconds at the 95th percentile.
-3. Test device revocation, recovery, blocking, account deletion and regional outages. Publish retention policies and limits. Verify rollback preserves offline and self-hosted modes.
-
+[Set up Wi-Fi](CLOUD.md) · [Privacy during calls](PRIVACY.md)

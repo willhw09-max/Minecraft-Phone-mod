@@ -14,7 +14,7 @@ def pack(name,main,files):
     with zipfile.ZipFile(build/name,'w',zipfile.ZIP_DEFLATED,compresslevel=8) as jar:
         jar.writestr('META-INF/MANIFEST.MF','Manifest-Version: 1.0\r\n'+('Main-Class: '+main+'\r\n' if main else '')+'\r\n')
         for p,base in files:jar.write(p,p.relative_to(base).as_posix())
-cp=os.pathsep.join(('../deps/*','../deps/lib/*','../deps/api/*'))
+cp=os.pathsep.join(str(Path(os.environ.get('POCKET_TOOLS',root.parent))/'deps'/p) for p in ('*','lib/*','api/*'))
 args=[tool('javac'),'-proc:none','--release','25','-encoding','UTF-8','-cp']
 out=Path(tempfile.mkdtemp(dir=build))
 try:
@@ -22,9 +22,9 @@ try:
     cls=[(p,out) for p in sorted(out.rglob('*.class'))]
     res=Path('src/main/resources')
     mod=[f for f in cls ]+[(p,res) for p in sorted(res.rglob('*')) if p.is_file()]
-    pack('Pocket-1.10.0.jar','',mod)
+    pack('Pocket-1.11.0.jar','',mod)
     pack('relay.jar','dev.pocket.Relay',[f for f in cls if f[0].name.startswith(('Wire','Relay'))])
-    print('Built Pocket-1.10.0.jar and relay.jar',flush=True)
+    print('Built Pocket-1.11.0.jar and relay.jar',flush=True)
     if '--test' in sys.argv:
         run(args+[os.pathsep.join([str(out),cp]),'-d',str(out),*map(str,sorted(Path('src/test/java').rglob('*.java')))],check=True)
         failed=[]
@@ -37,7 +37,7 @@ try:
                 hosts=out/'loopback.hosts'
                 hosts.write_text('127.0.0.1 relay.pocket.test localhost\n',encoding='ascii')
                 props.append('-Djdk.net.hosts.file='+str(hosts.resolve()))
-            status=run([tool('java'),*props,'-cp',os.pathsep.join([str(out),str(res),'../deps/lib/*','../deps/client.jar']),'dev.pocket.'+name,*extra],timeout=100)
+            status=run([tool('java'),*props,'-cp',os.pathsep.join([str(out),str(res),cp]),'dev.pocket.'+name,*extra],timeout=100)
             if status.returncode: failed.append(name)
         if failed:raise RuntimeError('Failed tests '+', '.join(failed))
 finally:

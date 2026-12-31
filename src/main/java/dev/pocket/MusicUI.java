@@ -16,7 +16,6 @@ import javax.sound.sampled.*;
 final class MusicUI implements AutoCloseable {
     static final long MAX_AUDIO_BYTES=96L*1024*1024;
     static final int MAX_TRACKS=256;
-    static final int TOP=386, BOTTOM=608, ROW=43;
     private static final Set<String> EXT=Set.of("wav","wave","aif","aiff","au","snd","mp3");
     private static final int PINK=0xe34468;
     record Track(Path path,String title,String extension) {}
@@ -168,7 +167,7 @@ final class MusicUI implements AutoCloseable {
         int dot=file.lastIndexOf('.');
         return dot<0?"":file.substring(dot+1).toLowerCase(Locale.ROOT);
     }
-    private static boolean extension(Path path){return EXT.contains(suffix(path));}
+    static boolean extension(Path path){return EXT.contains(suffix(path));}
     private static String title(Path path){
         if(path==null||path.getFileName()==null)return "";
         String name=path.getFileName().toString();
@@ -353,53 +352,72 @@ final class MusicUI implements AutoCloseable {
         }
     }
     void draw(Phone p){
-        p.title("Music");
+        AppPanel.title(p,"Music");
         Snapshot a=snapshot();
-        p.rect(14,90,332,219,17,p.tile);
-        p.rect(26,104,45,45,10,PINK);p.mid("♪",48,126,-28,Display.WHITE);
-        p.text(p.fit(a.path()==null?"Choose a local track":title(a.path()),250,-17),82,116,-17,p.ink);
-        String caption=a.loading()?"Loading local audio...":a.error().isEmpty()?
-                (a.path()==null?"No streaming or uploads":suffix(a.path()).toUpperCase(Locale.ROOT)+" · Local file"):a.error();
-        p.text(p.fit(caption,246,12),82,140,12,p.sub);
-        p.text(time(a.position()),27,178,13,p.sub);
-        p.right(time(a.duration()),333,178,13,p.sub);
-        slider(p,29,195,302,a.duration()>0?a.position()/a.duration():0,PINK,a.duration()>0?this::seek:null);
-        int inactive=p.dark?0x3b3b41:0xb7b7c0;
-        p.button("-10s",27,217,72,36,a.duration()>0?0x6b7384:inactive,()->skip(-10));
-        p.button(a.playing()?"Pause":a.duration()>0&&a.position()>=a.duration()?"Replay":"Play",110,212,140,46,
-                a.path()!=null&&a.error().isEmpty()?PINK:inactive,()->{if(a.path()!=null)toggle();});
-        p.button("+10s",261,217,72,36,a.duration()>0?0x6b7384:inactive,()->skip(10));
-        p.text("Volume",27,276,13,p.sub);
-        p.right(a.volume()+"%",333,276,13,p.sub);
-        slider(p,104,273,174,a.volume()/100.0,PINK,a.volumeSupported()?r->volume(r*100):null);
-        p.text("On this computer",18,331,-21,p.ink);
-        p.button("Open folder",18,346,155,32,Display.BLUE,this::openFolder);
-        p.button("Refresh",184,346,158,32,p.dark?0x3d4351:0x6b7384,()->{p.scroll=0;refresh();});
         List<Track> list=tracks;
-        int content=list.size()*ROW; p.limit=Math.max(0,content-(BOTTOM-TOP));
-        p.scroll=Math.clamp(p.scroll,0,p.limit);
-        if(list.isEmpty()){
-            p.mid(scanning?"Scanning local files...":"No playable tracks yet",180,426,-17,p.ink);
-            p.mid("Add your audio to pocket/music.",180,454,14,p.sub);
-            p.mid("PCM WAV, AIFF, AU; MP3 if supported.",180,479,13,p.sub);
-            p.mid("96 MiB input/decoded limit per file.",180,503,13,p.sub);
-        }else{
-            Shape previous=p.g.getClip();p.g.clipRect(15,TOP,330,BOTTOM-TOP);
-            for(int i=0;i<list.size();i++){
-                int y=TOP+i*ROW-p.scroll;
-                if(y+ROW<=TOP||y>=BOTTOM)continue;
-                Track t=list.get(i);boolean active=a.path()!=null&&a.path().equals(t.path());
-                p.rect(15,y+2,330,39,9,active?(p.dark?0x422334:0xffe4ed):p.tile);
-                p.dot(36,y+21,14,active?PINK:0x878b9d);p.mid(active&&a.playing()?"Ⅱ":"♪",36,y+21,-15,Display.WHITE);
-                p.text(p.fit(t.title(),238,15),57,y+20,15,p.ink);
-                p.right(t.extension().toUpperCase(Locale.ROOT),334,y+20,11,p.sub);
-                int y0=Math.max(TOP,y+2),y1=Math.min(BOTTOM,y+41);
-                if(y1>y0)p.hit(15,y0,330,y1-y0,()->select(t));
-            }
-            p.g.setClip(previous);
+        int tint=p.dark?0xff708c:0xc7294d;
+        String message=scanning?"Checking your music…":catalogStatus;
+        if(list.isEmpty()&&a.path()==null){
+            p.limit=p.scroll=0;
+            AppPanel.empty(p,"Music",211,scanning?"Looking for songs…":"Your music library",
+                "Add songs to the pocket/music folder,","then tap Refresh to see them here.");
+            p.button("Open folder",54,365,252,45,0xcd3052,this::openFolder);
+            AppPanel.action(p,"Refresh",54,421,252,tint,this::refresh);
+            p.mid("WAV, AIFF and AU files up to 96 MiB.",180,511,14,p.sub);
+            p.mid("MP3 playback depends on your device.",180,535,14,p.sub);
+            if(!scanning&&!message.isEmpty())p.mid(p.fit(message,328,13),180,582,13,p.sub);
+            return;
         }
-        String message=scanning?"Scanning local files...":catalogStatus;
-        if(!message.isEmpty())p.mid(p.fit(message,332,11),180,618,11,p.sub);
+        AppPanel.link(p,"Open folder",339,90,tint,this::openFolder);
+        boolean loaded=a.path()!=null;
+        int top=loaded?384:231;
+        if(loaded){
+            p.rect(16,117,328,208,18,p.tile);
+            p.icon("Music",54,155,48);
+            p.text(p.fit(title(a.path()),237,-18),90,144,-18,p.ink);
+            String caption=a.loading()?"Loading…":!a.error().isEmpty()?"Playback unavailable":
+                suffix(a.path()).toUpperCase(Locale.ROOT)+(a.playing()?"  ·  Now playing":"  ·  On this device");
+            p.text(caption,90,167,14,p.sub);
+            if(!a.error().isEmpty()){
+                int y=213;for(String line:NotesUI.wrap(p,a.error(),290,15)){p.mid(line,180,y,15,p.sub);y+=22;}
+                AppPanel.action(p,"Try again",62,264,236,tint,()->open(a.path()));
+            }else{
+                slider(p,34,195,292,a.duration()>0?a.position()/a.duration():0,p.ink,a.duration()>0?this::seek:null);
+                p.text(time(a.position()),31,216,13,p.sub);p.right(time(a.duration()),329,216,13,p.sub);
+                if(a.duration()>0){
+                    p.mid("−10s",72,251,-17,p.ink);p.hit(29,229,86,45,()->skip(-10));
+                    p.mid("+10s",288,251,-17,p.ink);p.hit(245,229,86,45,()->skip(10));
+                }
+                p.button(a.playing()?"Pause":a.duration()>0&&a.position()>=a.duration()?"Replay":"Play",
+                    126,227,108,46,0xcd3052,this::toggle);
+                p.text("Volume",31,299,14,p.sub);p.right(a.volume()+"%",329,299,14,p.sub);
+                slider(p,104,297,164,a.volume()/100.0,PINK,a.volumeSupported()?r->volume(r*100):null);
+            }
+        }
+        if(!loaded){
+            p.rect(16,119,328,52,15,p.tile);
+            p.text("Volume",31,145,14,p.sub);p.right(a.volume()+"%",329,145,14,p.sub);
+            slider(p,104,143,164,a.volume()/100.0,PINK,r->volume(r*100));
+        }
+        p.text("Songs",19,top-28,-21,p.ink);
+        AppPanel.link(p,scanning?"Checking…":"Refresh",339,top-27,tint,()->{p.scroll=0;refresh();});
+        int bottom=message.isEmpty()?608:572;
+        AppPanel.group(p,top,bottom,list.size(),54,(i,y)->{
+            Track t=list.get(i);boolean active=t.path().equals(a.path());
+            if(i>0)p.rect(62,y,282,1,0,p.line);
+            if(active)p.tint(16,y,328,54,0,PINK,p.dark?38:22);
+            if(active&&a.playing()){
+                for(int k=0;k<4;k++){
+                    int h=6+(int)(12*Math.abs(Math.sin(p.now/240.0+1.2*k)));
+                    p.rect(30+k*5,y+27-h/2,3,h,2,tint);
+                }
+            }else p.mid(Integer.toString(i+1),39,y+27,-14,active?tint:p.sub);
+            p.text(p.fit(t.title(),213,active?-16:16),62,y+27,active?-16:16,active?tint:p.ink);
+            p.right(t.extension().toUpperCase(Locale.ROOT),330,y+27,12,p.sub);
+            AppPanel.tap(p,16,y,328,54,top,bottom,()->select(t));
+        });
+        if(list.isEmpty())p.mid("No songs in the music folder",180,top+63,16,p.sub);
+        if(!message.isEmpty())p.mid(p.fit(message,326,13),180,591,13,p.sub);
     }
     static BufferedImage icon(){
         BufferedImage image=Display.canvas(96,96);Graphics2D q=image.createGraphics();

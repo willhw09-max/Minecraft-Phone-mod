@@ -32,15 +32,16 @@ final class Drafts {
             p.info("Send unconfirmed. Check chat before retrying.");
         }
     }
-    void send(Phone p){
+    void send(Phone p){send(p,p.peer);}
+    void send(Phone p,String peer){
         synchronized(p.net){
             if(p.net.accountEpoch!=account){sync(p);return;}
-            String peer=p.peer,key="chat."+peer,raw=p.get(key);
+            String key="chat."+peer,raw=p.get(key);
             if(raw.isBlank()||waiting(peer))return;
             if(unconfirmed.containsKey(peer)){p.info("Review the previous draft first");return;}
             String id=UUID.randomUUID().toString();
             if(!p.net.sendDraft(peer,raw.strip(),id)){p.info("Contact unavailable. Draft kept.");return;}
-            pending.put(peer,new Pending(id,raw,System.nanoTime()+8_000_000_000L));
+            pending.put(peer,new Pending(id,raw,System.nanoTime()+(p.net.cloudMode?18_000_000_000L:8_000_000_000L)));
             p.inputs.remove(key);p.scroll=0;p.select=false;
         }
     }

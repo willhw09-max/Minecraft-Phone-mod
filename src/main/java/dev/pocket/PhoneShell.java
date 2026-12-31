@@ -11,7 +11,6 @@ import static dev.pocket.Display.*;
 final class PhoneShell {
     static final List<String> NEW=List.of("Game Center","Arcade","AirDrop","Find My","Wallet","Files","Voice Memos","Compass","Calendar","Shortcuts","Health","Circle","Widgets");
     private static final int[] RATES={60,90,120,144};
-    private static final String[] EMOJI={"😀","😂","🤣","😊","😍","🥳","😎","🤩","😅","😭","🤯","😴","😳","😡","😤","🤔","👍","👎","👏","🙏","💪","🤝","👀","👋","❤","💙","🔥","💥","⭐","✨","🎉","🎯","🏆","⛏","🎮","📸","💎","🍎","🌍","🌙"};
     private int orderPage,chosen=-1,mx,my,gesture=-1;
     private int lastFPS,draws,misses;
     private double cost;
@@ -37,7 +36,7 @@ final class PhoneShell {
         if(!p.center.viewer().isEmpty())p.center.stop(p);
     }
     void tick(Phone p,boolean focus){
-        if(!focus&&!p.lowering&&!p.page.equals("Lock")&&(configured(p)||p.page.equals("Passcode")))hide(p);
+        if(!focus&&!p.lowering&&!(p.callInMenu&&p.page.equals("Call")&&p.net.active)&&!p.page.equals("Lock")&&(configured(p)||p.page.equals("Passcode")))hide(p);
         if(!focus&&p.page.equals("Passcode")){pin=confirm="";job=null;}
         if(job!=null&&job.isDone()){
             String answer;
@@ -159,7 +158,7 @@ final class PhoneShell {
     }
     List<String> all(Phone p){
         var names=new LinkedHashSet<String>();
-        var base=Arrays.asList(Phone.APPS);
+        var base=new ArrayList<>(Arrays.asList(Phone.APPS));base.addAll(p.community.keys());
         for(String app:p.album.get("launcher.order","").split("[|]"))if(base.contains(app)&&p.installed(app))names.add(app);
         for(String app:base)if(p.installed(app))names.add(app);
         return new ArrayList<>(names);
@@ -198,7 +197,7 @@ final class PhoneShell {
     void overlay(Phone p){
         if(locked||p.alarm||p.net.incoming||p.game()||Set.of("Camera","Call","Passcode","Webcam","Arcade").contains(p.page))return;
         if(p.page.equals("Thread")){
-            p.mid("☺",257,587,-21,p.accent);
+            EmojiArt.draw(p.g,EmojiArt.CODES[0],257,587,28);
             p.hit(236,566,42,42,()->{beforeEmoji="chat."+p.peer;emojiPeer=p.peer;p.open("Emoji");});
         }
         if(!p.net.active&&!p.net.outgoing&&!p.page.equals("Home")&&!p.page.equals("Lock")&&!p.page.equals("Control Center")){
@@ -215,8 +214,8 @@ final class PhoneShell {
             }
         }
         if(p.page.equals("Home")){
-            p.tint(14,506,51,25,12,BLACK,155);p.mid("Edit",39,519,-13,WHITE);p.hit(12,503,53,32,()->p.open("Arrange"));
-            p.tint(296,506,50,25,12,BLACK,155);p.mid("Tiles",321,519,-13,WHITE);p.hit(296,503,51,32,()->p.open("Widgets"));
+            p.tint(16,503,61,28,14,BLACK,103);p.mid("Edit",46,517,-13,WHITE);p.hit(12,498,70,38,()->p.open("Arrange"));
+            p.tint(278,503,67,28,14,BLACK,103);p.mid("Widgets",311,517,-12,WHITE);p.hit(272,498,78,38,()->p.open("Widgets"));
         }
         if(!p.center.viewer().isEmpty()){
             p.tint(82,34,196,26,13,0xb02f4d,220);p.mid("Stop game broadcast",180,47,-13,WHITE);p.hit(82,34,196,26,()->p.center.stop(p));
@@ -288,7 +287,7 @@ final class PhoneShell {
         for(int i=0;i<20&&i+orderPage*20<names.size();i++){
             int n=i+orderPage*20;String app=names.get(n);int x=55+(i%4)*83,y=163+i/4*75;
             if(p.album.yes("group."+app))p.rect(x-29,y-29,58,58,16,BLUE);
-            p.icon(app,x,y,48);p.mid(p.fit(app,79,12),x,y+35,12,p.ink);
+            p.icon(app,x,y,48);p.mid(p.fit(p.community.label(app),79,12),x,y+35,12,p.ink);
         }
         if(chosen>=0&&chosen<names.size())p.icon(names.get(chosen),mx,my,62);
         p.button("‹",18,535,53,42,BLUE,()->orderPage=Math.floorMod(orderPage-1,pages));
@@ -301,17 +300,51 @@ final class PhoneShell {
         for(String app:all(p))if(p.album.yes("group."+app)){
             int x=55+n%4*83,y=127+n/4*89-p.scroll;n++;
             if(y<111||y>553)continue;
-            p.icon(app,x,y,56);p.mid(p.fit(app,78,12),x,y+41,12,p.ink);p.hit(x-34,y-31,68,80,()->p.open(app));
+            p.icon(app,x,y,56);p.mid(p.fit(p.community.label(app),78,12),x,y+41,12,p.ink);p.hit(x-34,y-31,68,80,()->p.open(app));
         }
         p.limit=Math.max(0,((n+3)/4)*89-455);
     }
+    private int emojiPack;
+    private void insertTag(Phone p,String tag){
+        p.back();
+        if(p.page.equals("Thread")&&emojiPeer.equals(p.peer)){
+            p.input=beforeEmoji;
+            if(!p.select&&p.get(beforeEmoji).length()+tag.length()>480)p.info("Message is full");
+            else p.type(tag);
+        }
+    }
     void emoji(Phone p){
-        p.title("Emoji");p.mid("Tap to add to your message",180,107,15,p.sub);
-        for(int i=0;i<EMOJI.length;i++){
-            String item=EMOJI[i];int x=45+i%5*67,y=163+i/5*59;
+        p.title("Emoji");
+        p.button("Classic",13,84,104,38,emojiPack==0?BLUE:0x626b81,()->emojiPack=0);
+        p.button("Pixels",128,84,104,38,emojiPack==2?BLUE:0x626b81,()->emojiPack=2);
+        p.button("Blocks",243,84,104,38,emojiPack==1?BLUE:0x626b81,()->emojiPack=1);
+        if(emojiPack==2){
+            for(int i=0;i<64;i++){
+                int x=33+i%8*42,y=161+i/8*54;
+                String tag=EmojiArt.tag(EmojiArt.BLOCKS.length+i);
+                p.rect(x-19,y-20,38,41,10,p.tile);
+                EmojiArt.pixel(p.g,i,x,y,32);
+                p.hit(x-21,y-25,42,50,()->insertTag(p,tag));
+            }
+            p.mid("Pocket Pixels   •   64 reactions",180,590,15,p.sub);
+            return;
+        }
+        if(emojiPack==1){
+            for(int i=0;i<EmojiArt.BLOCKS.length;i++){
+                int x=46+i%5*67,y=165+i/5*90;
+                String tag=EmojiArt.tag(i);
+                p.rect(x-30,y-32,60,78,13,p.tile);
+                EmojiArt.drawBlock(p.g,i,x,y-2,52);
+                p.mid(p.fit(EmojiArt.BLOCKS[i],58,-10),x,y+32,-10,p.ink);
+                p.hit(x-30,y-32,60,78,()->insertTag(p,tag));
+            }
+            p.mid("Tap a block or type its name between colons",180,600,14,p.sub);
+            return;
+        }
+        for(int i=0;i<EmojiArt.CODES.length;i++){
+            String item=Character.toString(EmojiArt.CODES[i]);int x=45+i%5*67,y=158+i/5*58;
             p.rect(x-28,y-25,56,50,12,p.tile);
-            var font=new java.awt.Font("Segoe UI Emoji",0,26);if(font.canDisplayUpTo(item)<0)p.g.setFont(font);else p.font(22);
-            p.g.setColor(new java.awt.Color(p.ink));p.g.drawString(item,x-p.g.getFontMetrics().stringWidth(item)/2,y+10);
+            EmojiArt.draw(p.g,EmojiArt.CODES[i],x,y,39);
             p.hit(x-28,y-25,56,50,()->{p.back();if(p.page.equals("Thread")&&emojiPeer.equals(p.peer)){p.input=beforeEmoji;p.type(item);}});
         }
     }

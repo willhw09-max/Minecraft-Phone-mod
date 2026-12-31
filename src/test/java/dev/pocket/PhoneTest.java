@@ -39,11 +39,11 @@ public final class PhoneTest {
         try(Phone p=new Phone(dir,"Alex")){
             check(draw(p).getWidth()==792&&p.portrait.getHeight()==1280,"720p default");
             tap(p,155,378,"Home");
-            tap(p,144,580,"Settings");tap(p,261,378,"Display");tap(p,155,220,"Display");check(draw(p).getHeight()==680,"SD");
+            tap(p,144,580,"Settings");tap(p,261,424,"Display");tap(p,155,220,"Display");check(draw(p).getHeight()==680,"SD");
             tap(p,155,282,"Display");check(draw(p).getHeight()==1360,"HD");tap(p,42,55,"Settings");
-            tap(p,65,336,"Wallpaper");tap(p,147,122,"Wallpaper");tap(p,97,387,"Wallpaper");
+            tap(p,65,377,"Wallpaper");tap(p,147,122,"Wallpaper");tap(p,97,387,"Wallpaper");
             check(p.caseRgb==Phone.CASES[1]&&p.wall()==Display.art("Night Watch"),"appearance");
-            tap(p,183,633,"Home");tap(p,62,580,"App Store");tap(p,281,285,"App Store");
+            tap(p,183,633,"Home");tap(p,62,580,"App Store");p.inputs.put("store.search","8 Block Pool");tap(p,281,168,"App Store");
             check(p.installed("8 Block Pool"),"installed");
             tap(p,180,630,"Home");tap(p,220,352,"8 Block Pool");check(draw(p).getWidth()==1360,"landscape HD");
             tap(p,318,349,"Home");tap(p,180,518,"Search");

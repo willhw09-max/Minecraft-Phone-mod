@@ -2,8 +2,8 @@
 from pathlib import Path
 import hashlib, os, subprocess, json, zipfile, concurrent.futures as cf, time, urllib.request
 root=Path(__file__).resolve().parent.parent
-d=root.parent/'mc12111'
-d.mkdir(exist_ok=True)
+d=Path(os.environ.get('POCKET_TOOLS',root.parent))/'mc12111'
+if not d.exists():d.mkdir(exist_ok=True)
 jdk=Path(os.environ.get('JAVA_HOME',root.parent/'jdk'))/'bin'
 def tool(n):
     p=jdk/(n+('.exe' if os.name=='nt' else ''))

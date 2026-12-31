@@ -66,54 +66,64 @@ final class WeatherUI {
     void draw(Phone p){
         Reading r=sample();p.title("Weather");p.limit=p.scroll=0;
         if(!r.available()){
-            p.mid("World unavailable",180,254,-22,p.ink);
-            p.mid("Join a world to see live conditions.",180,287,14,p.sub);return;
+            AppPanel.empty(p,"Weather",244,"Waiting for weather","Join a world to see the conditions","around your player.");return;
         }
         boolean night=r.standardCycle()&&phase(r.clockTicks())>=13_000&&phase(r.clockTicks())<23_000;
         boolean wet=r.weatherPossible()&&(r.raining()||r.thundering());
-        int first=wet?0x53647d:night?0x192f58:0x156eab;
-        int second=wet?0x263344:night?0x0d1733:0x68b7df;
+        int first=wet?0x465774:night?0x142349:0x115693;
+        int second=wet?0x27344c:night?0x2c4573:0x327cb4;
         Graphics2D q=(Graphics2D)p.g.create();
-        q.setPaint(new GradientPaint(16,95,new Color(first),344,285,new Color(second)));
-        q.fillRoundRect(16,94,328,186,32,32);q.dispose();
-        p.text("LIVE MINECRAFT WORLD",30,114,-11,0xeaf2fa);
-        p.text(p.fit(niceName(r.biome()),221,-23),30,141,-23,WHITE);
-        p.text(p.fit(conditions(r),245,-20),30,174,-20,WHITE);
-        weatherGlyph(p.g,293,166,r,night);
+        q.clip(new RoundRectangle2D.Float(16,91,328,188,38,38));
+        q.setPaint(new GradientPaint(40,100,new Color(first),286,267,new Color(second)));
+        q.fillRect(16,91,328,188);
+        // Stepped hills keep the sky legible and echo the shape of the game world.
+        int[] hills={8,9,8,10,13,11,12,10,9,7,7,6,7,5,4,5,4,3,0,0,0};
+        for(int i=0;i<hills.length;i++){
+            int x=344-i*11-11,y=279-7*hills[i];
+            q.setColor(new Color(219,236,255,41));q.fillRect(x,y,11,279-y);
+            int edge=279-4*hills[(i+5)%hills.length];
+            q.setColor(new Color(9,20,40,64));q.fillRect(x,edge,11,279-edge);
+        }
+        q.dispose();
+        String biome=niceName(r.biome());
+        int font=p.width(biome,-23)<=293?-23:-18;
+        p.text(p.fit(biome,293,font),32,122,font,WHITE);
+        String summary=conditions(r).replace(" / "," · ");
+        p.text(p.fit(summary,232,16),33,153,16,0xf0f7ff);
+        weatherGlyph(p.g,294,171,r,night);
         if(r.standardCycle()){
-            p.text(clock(r.clockTicks()),30,223,-37,WHITE);
-            p.text(period(r.clockTicks()),31,255,14,0xeaf2fa);
+            p.text(clock(r.clockTicks()),30,212,-42,WHITE);
+            p.text(period(r.clockTicks()),33,251,16,0xf0f7ff);
         }else{
-            p.text("No standard sky cycle",30,235,-17,WHITE);
-            p.text("Local day/night estimate unavailable",31,258,12,0xeaf2fa);
+            p.text("No daylight cycle",32,221,-18,WHITE);
+            p.text("World time varies here.",33,251,14,0xf0f7ff);
         }
         p.rect(16,294,328,113,15,p.tile);
         stat(p,"Dimension",niceName(r.dimension()),315);
         stat(p,"World weather",global(r),348);
         String local=!r.weatherPossible()?"Unavailable":r.precipitation()==Precip.NONE?"Dry biome":
-            (!wet?"None now":(r.precipitation()==Precip.SNOW?"Snow":"Rain")+(r.sheltered()?" / under cover":""));
+            (!wet?"None now":(r.precipitation()==Precip.SNOW?"Snow":"Rain")+(r.sheltered()?" under cover":""));
         stat(p,"Local precipitation",local,381);
         if(r.standardCycle()){
             Transition n=next(r.clockTicks());
             p.rect(16,419,328,152,15,p.tile);
-            p.text("DAY / NIGHT CYCLE",30,438,-12,p.sub);
-            p.text(n.name(),30,466,-19,p.ink);
-            p.right("~ "+realTime(n.ticks()),330,466,-17,p.accent);
+            p.text(n.name(),30,453,-19,p.ink);
+            p.right("in "+realTime(n.ticks()),330,453,-16,p.accent);
             cycle(p,r.clockTicks());
-            p.mid("At 20 TPS while time is advancing",180,550,11,p.sub);
+            p.mid("Estimate at normal game speed",180,548,13,p.sub);
         }else{
             p.rect(16,419,328,116,15,p.tile);
-            p.mid("No standard day/night estimate",180,464,-16,p.ink);
-            p.mid("This dimension may have its own clock.",180,492,13,p.sub);
+            p.mid("Sunrise and sunset",180,453,-18,p.ink);
+            p.mid("This dimension uses its own clock.",180,487,15,p.sub);
         }
-        p.mid("Weather can change; no future forecast is available.",180,593,11,p.sub);
+        p.mid("Current conditions in your Minecraft world",180,596,13,p.sub);
     }
     private static void stat(Phone p,String label,String value,int y){
-        p.text(label,29,y,15,p.ink);p.right(p.fit(value,178,14),330,y,14,p.sub);
+        p.text(label,29,y,15,p.ink);p.right(p.fit(value,291-p.width(label,15),14),330,y,14,p.sub);
         if(y<381)p.rect(29,y+16,301,1,0,p.line);
     }
     private static void cycle(Phone p,long ticks){
-        int x=31,y=501,w=298;
+        int x=31,y=488,w=298;
         Graphics2D q=(Graphics2D)p.g.create();q.clip(new RoundRectangle2D.Double(x,y,w,12,12,12));
         int[] bounds={0,12000,13000,23000,24000};
         int[] colors={0xf5bf46,0xe77d40,0x3b4c87,0xe9a08e};
@@ -124,7 +134,7 @@ final class WeatherUI {
         q.dispose();
         int now=x+Math.clamp(w*phase(ticks)/24000,1,w-1);
         p.rect(now-1,y-5,3,23,1,p.ink);
-        p.text("06:00",x,y+27,10,p.sub);p.mid("18:00",x+w/2,y+27,10,p.sub);p.right("06:00",x+w,y+27,10,p.sub);
+        p.text("06:00",x,y+29,12,p.sub);p.mid("18:00",x+w/2,y+29,12,p.sub);p.right("06:00",x+w,y+29,12,p.sub);
     }
     private static void weatherGlyph(Graphics2D parent,int x,int y,Reading r,boolean night){
         Graphics2D q=(Graphics2D)parent.create();q.translate(x,y);

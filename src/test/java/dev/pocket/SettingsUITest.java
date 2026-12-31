@@ -18,24 +18,24 @@ public final class SettingsUITest {
         try(Phone p=new Phone(dir,"Alex")){
             p.home();p.open("Settings");draw(p);check(p.limit>0,"all content scrollable");
             tap(p,90,256,"Wi-Fi");p.back();
-            tap(p,90,336,"Wallpaper");p.back();
-            tap(p,90,378,"Display");p.back();
-            tap(p,90,420,"Settings");check(p.album.yes("dark"),"switch changes dark mode");
+            tap(p,90,380,"Wallpaper");p.back();
+            tap(p,90,422,"Display");p.back();
+            tap(p,90,464,"Settings");check(p.album.yes("dark"),"switch changes dark mode");
             draw(p);check(p.dark,"dark render theme");
-            tap(p,90,464,"Settings");check(p.album.yes("right"),"hold in right hand");
-            tap(p,90,540,"Settings");check(p.album.yes("quiet"),"do not disturb");
+            tap(p,90,508,"Settings");check(p.album.yes("right"),"hold in right hand");
+            tap(p,90,584,"Settings");check(p.album.yes("quiet"),"do not disturb");
             int ring=p.ring,volume=p.volume;
-            tap(p,90,584,"Settings");check(p.ring==(ring+1)%3,"ringtone cycles");
+            p.scroll(-2);draw(p);tap(p,90,628-p.scroll,"Settings");check(p.ring==(ring+1)%3,"ringtone cycles");
             p.scroll(-100);draw(p);check(p.scroll==p.limit,"scroll reaches final row");
-            p.scroll(4);draw(p);tap(p,90,628-p.scroll,"Settings");check(p.volume==(volume+1)%5,"volume cycles");
-            tap(p,90,704-p.scroll,"Blocked");p.back();
+            p.scroll(4);draw(p);tap(p,90,672-p.scroll,"Settings");check(p.volume==(volume+1)%5,"volume cycles");
+            tap(p,90,748-p.scroll,"Blocked");p.back();
             filter(p,"wallpaper");check(p.limit==0,"search filters layout");
             tap(p,90,176,"Wallpaper");p.back();clear(p);
             filter(p,"nothing matches 987");check(p.limit==0,"empty search");
             clear(p);check(p.limit>0,"clear restores full Settings");
             filter(p,"dark");tap(p,90,176,"Settings");check(!p.album.yes("dark"),"filtered switch");
             clear(p);
-            draw(p);p.scroll(-10);draw(p);tap(p,90,780-p.scroll,"Lock");
+            draw(p);p.scroll(-10);draw(p);tap(p,90,824-p.scroll,"Lock");
         }
         try(Phone p=new Phone(dir,"Alex")){
             check(p.album.yes("right")&&p.album.yes("quiet")&&!p.album.yes("dark"),"settings persist");

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "pocket",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "name": "Pocket",
-  "description": "An independent, client-side phone for Minecraft with a private relay, camera and arcade.",
+  "description": "An in-game phone with Discord sign-in, messages, calls, a camera, maps and games.",
   "environment": "client",
   "entrypoints": {
     "client": [

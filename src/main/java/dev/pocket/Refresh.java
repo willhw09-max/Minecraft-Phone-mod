@@ -28,7 +28,7 @@ final class Refresh {
             case "Maps" -> 10;
             case "Snap","Thread","Assistant" -> animatedMedia?10:4;
             case "Clock","Weather","Music","Network","Wi-Fi","Messages","Contacts","Phone","FaceTime" -> 4;
-            case "YouTube" -> 3;
+            case "YouTube","TikTok" -> 3;
             default -> 2;
         };
     }

@@ -16,7 +16,29 @@ final class BrowserLinks {
     static final URI OLLAMA=URI.create("https://ollama.com/download"+(OS.startsWith("windows")?"/windows":""));
     static final URI HELP=URI.create("https://docs.ollama.com/faq");
     private static final AtomicBoolean opening=new AtomicBoolean();
-    Handler system=BrowserLinks::systemOpen,desktop=BrowserLinks::desktopOpen;
+    Handler system=BrowserLinks::systemOpen,desktop=BrowserLinks::desktopOpen,edge=BrowserLinks::edgeOpen;
+    static final Path EDGE=findEdge();
+    static String label(){return EDGE==null?"Open in browser":"Open in Edge";}
+    private static Path findEdge(){
+        if(OS.startsWith("windows"))for(String key:java.util.List.of("ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA")){
+            String root=System.getenv(key);
+            if(root==null)continue;
+            Path exe=Path.of(root,"Microsoft","Edge","Application","msedge.exe");
+            if(exe.isAbsolute()&&Files.isRegularFile(exe))return exe;
+        }
+        return null;
+    }
+    static ProcessBuilder edgeCommand(URI url){
+        if(EDGE==null||!valid(url))throw new IllegalArgumentException("Invalid browser request");
+        // A separate URI argument keeps ampersands and query parameters intact.
+        return new ProcessBuilder(EDGE.toString(),"--new-window",url.toASCIIString())
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
+    }
+    static boolean edgeOpen(URI url)throws Exception{
+        Process proc=edgeCommand(url).start();
+        proc.getOutputStream().close();
+        return !proc.waitFor(850,TimeUnit.MILLISECONDS)||proc.exitValue()==0;
+    }
     private Attempt current;
     private String feedback="";
     static final class Attempt {
@@ -40,6 +62,9 @@ final class BrowserLinks {
         if(!d.isSupported(Desktop.Action.BROWSE))return false;
         d.browse(link);
         return true;
+    }
+    static boolean openLocal(Path path){
+        return attempt(BrowserLinks::systemOpen,path.toUri());
     }
     private static boolean systemOpen(URI link)throws Exception{
         if(OS.startsWith("windows"))return Windows.open(link.toASCIIString());
@@ -83,10 +108,13 @@ final class BrowserLinks {
         if(!opening.compareAndSet(false,true)){
             request.status="Browser busy. Copy the link or retry.";request.done=true;return;
         }
-        Handler first=system,second=desktop;
+        boolean useEdge=EDGE!=null&&java.util.Set.of("TikTok","Google","YouTube").contains(p.page);
+        Handler first=system,second=desktop,direct=edge;
         Runnable run=()->{
             try{
-                boolean sent=launch(link,first,second);
+                boolean sentEdge=useEdge&&attempt(direct,URI.create(link.toASCIIString()));
+                if(sentEdge){request.status="Sent to Edge  ·  Alt + Tab to switch";return;}
+                boolean sent=!Thread.currentThread().isInterrupted()&&launch(link,first,second);
                 request.status=sent?"Sent to your default browser":"Couldn't open your browser";
             }finally{opening.set(false);request.done=true;}
         };

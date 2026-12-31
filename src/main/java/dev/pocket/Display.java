@@ -33,6 +33,7 @@ abstract class Display {
             if(n.equals("Assistant"))return AssistantUI.icon();
             if(n.equals("Maps"))return MapsUI.icon();
             if(n.equals("Snap"))return SnapUI.icon();
+            if(n.equals("TikTok"))return TikTokUI.icon();
             if(n.equals("Music"))return MusicUI.icon();
             if(n.equals("Notes"))return NotesUI.icon();
             if(n.equals("Weather"))return WeatherUI.icon();
@@ -70,16 +71,16 @@ abstract class Display {
     }
     void dot(int x,int y,int r,int c){g.setColor(new Color(c));g.fillOval(x-r,y-r,r*2,r*2);}
     void font(int size){g.setFont(fonts.computeIfAbsent(size,v->new Font(family,v<0?1:0,Math.abs(v))));}
-    int width(String str,int size){font(size);return g.getFontMetrics().stringWidth(str);}
+    int width(String str,int size){font(size);return EmojiArt.layout(g,str,0,0,false);}
     String fit(String s,int px,int size){
         if(s==null)return "";
         if(width(s,size)<=px)return s;
         int len=s.length();
-        while(len>0 && width(s.substring(0,len)+"…",size)>px)len=s.offsetByCodePoints(len,-1);
+        while(len>0 && width(s.substring(0,len)+"…",size)>px)len=EmojiArt.previous(s,len);
         return s.substring(0,len)+"…";
     }
     void text(String s,int x,int y,int size,int c){
-        font(size);g.setColor(new Color(c));g.drawString(s,x,y+(g.getFontMetrics().getAscent()-g.getFontMetrics().getDescent())/2);
+        font(size);g.setColor(new Color(c));EmojiArt.layout(g,s,x,y,true);
     }
     void mid(String s,int x,int y,int size,int c){text(s,x-width(s,size)/2,y,size,c);}
     void right(String s,int x,int y,int size,int c){text(s,x-width(s,size),y,size,c);}
@@ -100,7 +101,8 @@ abstract class Display {
         q.drawImage(b,0,0,w,h,null);q.dispose();return result;
     }
     void icon(String name,int x,int y,int size){
-        g.drawImage(art(name),x-size/2,y-size/2,size,size,null);
+        if(name.startsWith("@")&&this instanceof Phone p&&p.community.icon(p,name,x,y,size))return;
+        g.drawImage(PocketIcons.image(name,art(name)),x-size/2,y-size/2,size,size,null);
     }
     void person(String s,int x,int y,int radius){
         if(this instanceof Phone p&&ContactStyle.paint(p,s,x,y,radius))return;

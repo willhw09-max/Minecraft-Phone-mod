@@ -42,8 +42,8 @@ public class YouTubeTest {
             p.youtube.factory=()->fake;
             check(!p.installed("YouTube"),"optional app");
             p.home();tap(p,59,580);check(p.page.equals("App Store"),"open app store");
-            draw(p);p.scroll(-4);tap(p,281,491);check(p.installed("YouTube"),"GET installs YouTube");
-            tap(p,281,491);check(p.page.equals("YouTube"),"OPEN launches YouTube from App Store");
+            draw(p);p.inputs.put("store.search","YouTube");tap(p,281,168);check(p.installed("YouTube"),"GET installs YouTube");
+            tap(p,281,168);check(p.page.equals("YouTube"),"OPEN launches YouTube from App Store");
             p.type("Minecraft crafting & builds");p.key(257,false,"");
             check(fake.requested.equals(YouTubeUI.searchUrl("Minecraft crafting & builds")),"search through phone field and Enter");
             tap(p,160,260);check(fake.x==160&&fake.y==122,"web view pointer mapping");
@@ -68,7 +68,7 @@ public class YouTubeTest {
         }
         try(Phone p=new Phone(dir,"Alex")){
             check(p.installed("YouTube"),"installed app persists");
-            p.home();tap(p,59,580);draw(p);p.scroll(-4);tap(p,329,491);
+            p.home();tap(p,59,580);draw(p);p.inputs.put("store.search","YouTube");tap(p,329,168);
             check(!p.installed("YouTube"),"App Store removal");
         }
         System.out.println("YouTube app: "+checks+" checks passed (no external media fetched)");

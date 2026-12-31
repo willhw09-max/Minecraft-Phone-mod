@@ -41,6 +41,115 @@ public final class Comms implements AutoCloseable {
     private final Map<String,List<Msg>> chats=new ConcurrentHashMap<>();
     private final Map<String,Long> typingUntil=new ConcurrentHashMap<>(),typedAt=new ConcurrentHashMap<>(),readAt=new ConcurrentHashMap<>();
     private volatile Link link;
+    private volatile Cloud cloud;
+    private volatile CloudHistory lastWriter;
+    volatile boolean cloudMode;
+    volatile boolean offerNewNumber;
+    // All Cloud connections require a Discord session.
+    synchronized void connectCloud(java.nio.file.Path dir){}
+    synchronized void connectCloud(java.nio.file.Path dir,boolean allowNew){}
+    synchronized void recoverCloud(java.nio.file.Path dir){}
+    synchronized void connectVerified(java.nio.file.Path dir,DiscordLink.Verified verified){
+        if(online||cloudMode||!"Offline".equals(status)||verified==null||
+           !dir.getFileName().toString().equals("cloud-device"))return;
+        final boolean recovery=false,allowNew=false;
+        disconnect();reset();events.clear();accountEpoch++;
+        cloudMode=true;status=recovery?"Verifying your account":"Connecting to Pocket";
+        long epoch=generation;
+        connector=Thread.startVirtualThread(()->{
+            final String token=verified.device;
+            if(!java.nio.file.Files.isDirectory(dir,java.nio.file.LinkOption.NOFOLLOW_LINKS)){
+                synchronized(this){if(epoch==generation)failure("Check your phone profile.");}
+                return;
+            }
+            String assigned="";
+
+            int delay=2;
+            while(epoch==generation){
+                boolean denied=false,missingNumber=false;
+                String issue="Cloud offline. Retrying";
+                long began=System.nanoTime();
+                Cloud client=new Cloud(me);
+                try(client){
+                    synchronized(this){if(epoch!=generation)return;cloud=client;}
+
+                    // Reconnects must never allocate a replacement number.
+
+                    try{client.prepare(dir,token);}
+                    catch(Exception failure){
+                        denied=true;issue="Can’t open secure identity. Check Java.";
+                        return;
+                    }
+                    client.connect(verified);
+                    CloudHistory history=null;
+                    while(epoch==generation){
+                        P packet=client.read();
+                        if(packet.op().equals("READY")){
+                            if(!assigned.isEmpty()&&!assigned.equals(packet.data()))throw new IllegalArgumentException("Number changed");
+                            if(!packet.data().equals(verified.number))
+                                throw new IllegalArgumentException("Unexpected number");
+                            assigned=packet.data();
+                            try{
+                                CloudHistory pending=lastWriter;
+                                if(pending!=null)pending.flush();
+                                history=CloudHistory.open(dir,me,token,packet.data());
+                                var saved=history.replay();
+                                synchronized(this){
+                                    if(generation!=epoch)return;
+                                    chats.clear();retained.clear();retainedBytes=0;readAt.clear();
+                                    pairSync=true;
+                                    try{for(P past:saved)receive(epoch,past);}finally{pairSync=false;}
+                                }
+                            }catch(IOException failure){history=null;event("status","","Local chat history unavailable");}
+                        }
+                        if(packet.op().equals("READY")||packet.op().equals("TEXT")||packet.op().equals("READ")||packet.op().equals("SEEN")){
+                            synchronized(this){
+                                if(generation!=epoch)return;
+                                if(packet.op().equals("READY"))lastWriter=history;
+                                receive(epoch,packet);
+                                if(history!=null)history.enqueue(packet,()->{if(generation==epoch)event("status","","Could not save chat history");});
+                            }
+                        }else receive(epoch,packet);
+                    }
+                }catch(Exception ex){
+                    // Never repeat a move automatically, even if the server reply was lost.
+                    if(client.restricted || (ex.getCause() instanceof java.net.http.WebSocketHandshakeException blocked
+                        && blocked.getResponse().statusCode()==403
+                        && blocked.getResponse().headers().firstValue("X-Pocket-Restriction").orElse("").equals("active"))){
+                        denied=true;issue="Cloud access restricted. Contact owner.";
+                    }else if(client.sessionEnded){
+                        denied=true;issue="Session ended. Please reconnect.";
+                    }else if(client.replaced){
+                        denied=true;issue="Cloud opened on another device.";
+                    }else if(ex instanceof Cloud.LinkFailure||ex.getCause() instanceof java.net.http.WebSocketHandshakeException){
+                        int code=ex instanceof Cloud.LinkFailure auth?auth.status:
+                            ((java.net.http.WebSocketHandshakeException)ex.getCause()).getResponse().statusCode();
+                        denied=code<500;
+                        issue=switch(code){
+                            case 401,403->"Reconnect with Discord.";
+                            case 404,426->"Cloud is unavailable.";
+                            case 429->"Cloud limit reached. Try again later.";
+                            default->denied?"Cannot connect to Cloud":"Cloud busy. Retrying";
+                        };
+                    }else if(ex instanceof IllegalArgumentException){
+                        denied=true;issue="Cloud identity changed. Reconnect.";
+                    }
+                }finally{
+                    synchronized(this){
+                        if(epoch!=generation)return;
+                        cloud=null;online=false;stopCall();cancelNote();clearPresence();
+                        contacts.clear();requests.clear();blocked.clear();
+                        offerNewNumber=missingNumber;
+                        failure(issue);
+                    }
+                }
+                if(denied)return;
+                if(System.nanoTime()-began>30_000_000_000L)delay=2;
+                try{Thread.sleep(delay*1000L+ThreadLocalRandom.current().nextLong(delay*250L));}catch(InterruptedException ex){return;}
+                delay=Math.min(60,delay*2);
+            }
+        });
+    }
     public static final int CALL_CAPACITY=5;
     public volatile long accountEpoch;
     volatile boolean dropSupported;
@@ -58,7 +167,9 @@ public final class Comms implements AutoCloseable {
     private long cameraGeneration;
     private String pendingDial="";
     private boolean originated;
-    private int videoStep,videoRecovery;
+    private volatile int videoStep;
+    private int videoRecovery;
+    int cameraRate(){return !cloudMode?30:videoStep==0?24:videoStep==1?18:12;}
     record Retry(String peer,boolean video,long account,long expires){}
     private Retry retryCall;
     synchronized Retry reconnectOffer(){
@@ -159,16 +270,46 @@ public final class Comms implements AutoCloseable {
         chats.clear();retained.clear();retainedBytes=0;typedAt.clear();readAt.clear();
     }
     public synchronized void disconnect(){
-        generation++;online=false;retryCall=null;
+        offerNewNumber=false;
+        generation++;online=false;retryCall=null;if(cloudMode){accountEpoch++;reset();events.clear();}cloudMode=false;Cloud previous=cloud;cloud=null;if(previous!=null)previous.close();
         Thread run=connector;connector=null;if(run!=null)run.interrupt();
         Link old=link;link=null;
         if(old!=null)old.close();
         stopCall();cancelNote();playGeneration++;clearPresence();status="Offline";
     }
-    @Override public void close(){disconnect();}
-    private void emit(P p){
-        Link io=link;if(io!=null&&online)io.send(p);
-        else if(!p.live()&&!Set.of("HOLD","TYPE","READ","CAM").contains(p.op()))event("status","","Connect to the relay first");
+    @Override public void close(){
+        disconnect();
+        CloudHistory pending=lastWriter;
+        if(pending!=null)try{pending.flush();}catch(InterruptedException ex){Thread.currentThread().interrupt();}
+    }
+    String safetyCode(String peer){Cloud c=cloud;return c==null||!online?"":c.safetyCode(peer);}
+    boolean verifyPeer(String peer,String code){Cloud c=cloud;return online&&c!=null&&c.verifyPeer(peer,code);}
+    boolean verifiedLocally(String peer){Cloud c=cloud;return c!=null&&c.checked(peer);}
+    // A capture belongs to exactly one peer tunnel, even on a rapid reconnect to the same number.
+    synchronized Object mediaBinding(String target){
+        if(!online||!contacts.contains(target)||!present.contains(target)||blocked.contains(target))return null;
+        return cloudMode?(cloud==null?null:cloud.binding(target)):link;
+    }
+    synchronized boolean boundMedia(P packet,Object bound){
+        if(bound==null||mediaBinding(packet.peer())!=bound)return false;
+        if(cloudMode)return cloud.sendBound(packet,bound);
+        return emit(packet);
+    }
+    private synchronized boolean emit(P p){
+        Cloud client=cloud;
+        if(cloudMode){
+            if(!online||client==null)return false;
+            if(!p.peer().isEmpty()&&contacts.contains(p.peer())&&!present.contains(p.peer())&&
+                    Set.of("TEXT","PHOTO","CALL","GAME").contains(p.op())){
+                event("status",p.peer(),"Check safety codes in Contacts while both online.");return false;
+            }
+            if(client.send(p))return true;
+            event("status","",p.op().equals("PHOTO")?"Photo busy. Try again shortly.":"Unavailable on Pocket Cloud");
+            return false;
+        }
+        Link io=link;if(io!=null&&online){io.send(p);return true;}
+        if(!p.live()&&!Set.of("HOLD","TYPE","READ","CAM").contains(p.op()))event("status","","Connect to the relay first");
+        return false;
     }
     private void sendOp(String op,String peer,String data){
         if(Wire.name(peer)&&!peer.equals(me))emit(new P(op,peer,data));
@@ -181,18 +322,18 @@ public final class Comms implements AutoCloseable {
         if(digits==null||!digits.matches("[0-9]{7}")){event("status","","Enter exactly 7 digits");return;}
         emit(new P("REQUEST_NUMBER","",digits));
     }
+    void declineCloud(String peer){if(cloudMode)sendOp("DECLINE",peer,"");}
     public void accept(String peer){sendOp("ACCEPT",peer,"");}
     public void block(String peer,boolean value){sendOp("BLOCK",peer,value?"1":"0");}
     /** Enqueue one draft for the current connection. Acknowledgement means relay acceptance. */
     public synchronized boolean sendDraft(String peer,String text,String nonce){
-        if(!online||link==null||!Wire.name(peer)||!contacts.contains(peer)||blocked.contains(peer)
+        if(!online||cloudMode&&!present.contains(peer)||(link==null&&cloud==null)||!Wire.name(peer)||!contacts.contains(peer)||blocked.contains(peer)
                 ||text==null||text.isBlank()||text.length()>2000||nonce==null||nonce.isBlank()||nonce.length()>96)return false;
         if(!ackSupported){
             legacyDrafts.put(peer,new LegacyDraft(text,nonce));
             if(legacyDrafts.size()>64)legacyDrafts.pollFirstEntry();
         }
-        emit(new P("TEXT",peer,text,nonce));
-        return true;
+        return emit(new P("TEXT",peer,text,nonce));
     }
     public void send(String peer,String text){
         if(text==null || text.isBlank())return;
@@ -200,17 +341,24 @@ public final class Comms implements AutoCloseable {
         sendOp("TEXT",peer,text);
     }
     public void typing(String peer){
-        if(!online||peer==null||!contacts.contains(peer))return;
+        if(!online||peer==null||!contacts.contains(peer)||cloudMode&&!present.contains(peer))return;
         long now=System.currentTimeMillis();
         if(now-typedAt.getOrDefault(peer,0L)>900){typedAt.put(peer,now);emit(new P("TYPE",peer,""));}
     }
-    public void read(String peer){
+    public synchronized void read(String peer){
         if(!online||peer==null||!contacts.contains(peer))return;
         List<Msg> ms=messages(peer);
         for(int i=ms.size()-1;i>=0;i--){
             Msg m=ms.get(i);if(!m.from().equals(peer))continue;
             if(!m.read()&&readAt.getOrDefault(peer,0L)<m.time()){
-                readAt.put(peer,m.time());emit(new P("READ",peer,"","",m.time(),Wire.NONE));
+                readAt.put(peer,m.time());
+                if(cloudMode){
+                    P seen=new P("SEEN",peer,"","",m.time(),Wire.NONE);
+                    markRead(peer,peer,m.time());
+                    long epoch=generation;
+                    if(lastWriter!=null)lastWriter.enqueue(seen,()->{if(generation==epoch)event("status","","Could not save chat history");});
+                }
+                if(!cloudMode||present.contains(peer))emit(new P("READ",peer,"",cloudMode?m.id():"",m.time(),Wire.NONE));
             }
             break;
         }
@@ -240,11 +388,12 @@ public final class Comms implements AutoCloseable {
         emit(new P("DROP",peer,"",id,offset,data));return true;
     }
     public synchronized boolean sendMemo(String peer,byte[] data){
-        if(!online||!contacts.contains(peer)||blocked.contains(peer)||data==null||data.length<2||
+        if(cloudMode||!online||!contacts.contains(peer)||blocked.contains(peer)||data==null||data.length<2||
                 data.length>600000||data.length%2!=0)return false;
         emit(new P("VOICE",peer,"","",0,data.clone()));return true;
     }
     public void game(String peer,String payload){
+        if(cloudMode&&payload!=null&&payload.startsWith("C19:"))return;
         if(payload!=null&&payload.length()<=4096)sendOp("GAME",peer,payload);
         else event("status","","Game message too large");
     }
@@ -258,10 +407,17 @@ public final class Comms implements AutoCloseable {
         for(String name:data.split(","))if(Wire.name(name))next.add(name);
         target.retainAll(next);target.addAll(next);
     }
+    private void markRead(String peer,String sender,long through){
+        ArrayList<Msg> changed=new ArrayList<>(messages(peer));
+        changed.replaceAll(m->m.from().equals(sender)&&m.time()<=through&&!m.read()?
+            new Msg(m.from(),m.to(),m.text(),m.photo(),m.time(),true,m.id(),m.voice()):m);
+        chats.put(peer,List.copyOf(changed));
+    }
     private void receive(long epoch,P p)throws IOException{
         String a=p.peer(),d=p.data(),op=p.op();
         BufferedImage img=null;
         if(op.equals("SNAP_VIEW")&&(p.bytes().length>300_000||!p.isJpeg()))return;
+        if(op.equals("PHOTO")&&cloudMode&&(p.bytes().length>73728||!p.isJpeg()))return;
         if(op.equals("PHOTO")||op.equals("SNAP_VIEW")){
             try {img=decode(p.bytes(),1280);}
             catch(IOException | RuntimeException e){return;}
@@ -328,6 +484,7 @@ public final class Comms implements AutoCloseable {
                     if(copy.size()>280)copy.removeFirst();
                     chats.put(peer,List.copyOf(copy));
                     remember(msg);
+                    if(cloudMode&&!pairSync&&!from.equals(me))emit(new P("RECEIVED",from,"",p.id()));
                     if(online&&!pairSync&&!ackSupported&&from.equals(me)&&op.equals("TEXT")){
                         var draft=legacyDrafts.get(peer);
                         if(draft!=null&&draft.text().equals(d)){
@@ -342,10 +499,7 @@ public final class Comms implements AutoCloseable {
                 }
                 case "READ","SEEN" -> {
                     String sender=op.equals("READ")?me:a;
-                    ArrayList<Msg> changed=new ArrayList<>(messages(a));
-                    changed.replaceAll(m->m.from().equals(sender)&&m.time()<=p.time()&&!m.read()?
-                        new Msg(m.from(),m.to(),m.text(),m.photo(),m.time(),true,m.id(),m.voice()):m);
-                    chats.put(a,List.copyOf(changed));
+                    markRead(a,sender,p.time());
                 }
                 case "TYPE" -> typingUntil.put(a,System.currentTimeMillis()+2400);
                 case "DROP" -> {if(contacts.contains(a)&&!blocked.contains(a)&&p.bytes().length<=65536)mediaPacket.accept(p);}
@@ -393,7 +547,10 @@ public final class Comms implements AutoCloseable {
                         outputs.computeIfAbsent(a,Playback::new).offer(p.bytes());
                 }
                 case "ACK" -> {if(Wire.name(a)&&!d.isBlank()&&d.length()<=96)event("ack",a,d);}
-                case "ERR","INFO" -> event("status",a,d);
+                case "ERR","INFO" -> {
+                    if(cloudMode&&op.equals("ERR")&&p.id().startsWith("invite-"))event("rejectedInvite",a,p.id().substring(7));
+                    event("status",a,d);
+                }
                 default -> {}
             }
         }
@@ -445,14 +602,15 @@ public final class Comms implements AutoCloseable {
                 if(pendingImage==null){encoding=false;return;}
                 image=pendingImage;pendingImage=null;id=callId;seq=cameraGeneration;
                 step=videoStep;
-                nextFrame=System.nanoTime()+(step==0?33_333_333L:step==1?41_666_667L:55_555_556L);
+                nextFrame=System.nanoTime()+(cloudMode?(step==0?41_666_667L:step==1?55_555_556L:83_333_334L):
+                        (step==0?33_333_333L:step==1?41_666_667L:55_555_556L));
             }
             try {
                 long start=System.nanoTime();
-                byte[] jpeg=jpeg(image,432-step*72,66_000-step*15000);
+                byte[] jpeg=cloudMode?jpeg(image,480-step*96,40960-step*12288):jpeg(image,432-step*72,66_000-step*15000);
                 synchronized(this){
                     if(active&&camera&&callId.equals(id)&&seq==cameraGeneration){
-                        if((link!=null&&link.frameWaiting())||System.nanoTime()-start>32_000_000L){
+                        if((link!=null&&link.frameWaiting())||(cloud!=null&&cloud.frameWaiting())||System.nanoTime()-start>32_000_000L){
                             videoStep=Math.min(2,step+1);videoRecovery=0;
                         }else if(++videoRecovery>=45){videoStep=Math.max(0,step-1);videoRecovery=0;}
                         frames.put(me,image);
@@ -526,16 +684,22 @@ public final class Comms implements AutoCloseable {
         });return true;
     }
     public void photo(String peer,BufferedImage image){photo(peer,image,"");}
-    public void photo(String peer,BufferedImage image,String caption){
+    public synchronized void photo(String peer,BufferedImage image,String caption){
         if(image==null||!Wire.name(peer))return;
         long epoch=generation;
+        boolean viaCloud=cloudMode;
+        Object bound=viaCloud?mediaBinding(peer):null;
+        if(viaCloud&&bound==null){event("status",peer,"Friend offline");return;}
         Thread.startVirtualThread(()->{
             try {
-                byte[] data=jpeg(image,1024,Wire.MAX);
+                byte[] data=viaCloud?(active?jpeg(image,448,12288):jpeg(image,960,73728)):jpeg(image,1024,Wire.MAX);
                 synchronized(this){
                     if(epoch!=generation)return;
-                    emit(new P("PHOTO",peer,"","",0,data));
-                    if(!caption.isBlank())send(peer,caption);
+                    P photo=new P("PHOTO",peer,"","",0,data);
+                    if(viaCloud){
+                        if(!boundMedia(photo,bound))event("status",peer,"Photo not sent. Check your secure connection.");
+                    }else emit(photo);
+                    if(!viaCloud&&!caption.isBlank())send(peer,caption);
                 }
             }catch(IOException | RuntimeException e){event("status",peer,"Could not prepare image");}
         });
@@ -572,6 +736,7 @@ public final class Comms implements AutoCloseable {
     public synchronized void mic(boolean enabled) {
         if(enabled&&mic&&active)return;
         micGeneration++;mic=false;
+        Cloud session=cloud;if(session!=null)session.clearAudio();
         closeInput(micLine);micLine=null;
         if(!enabled||!active)return;
         if(recording){event("status","","Stop recording a voice note first");return;}

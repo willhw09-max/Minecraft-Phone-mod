@@ -22,7 +22,7 @@ final class YouTubeUI implements AutoCloseable {
         host=host.toLowerCase(Locale.ROOT);
         return host.equals("youtube.com")||host.endsWith(".youtube.com");
     }
-    Supplier<GoogleView.View> factory=()->new GoogleView.Browser("YouTube",95);
+    Supplier<GoogleView.View> factory=()->GoogleView.Browser.videoSite("YouTube");
     GoogleView.View view;
     URI last;
     void navigate(URI url){
@@ -62,7 +62,7 @@ final class YouTubeUI implements AutoCloseable {
         }
         p.button("< Page",10,592,78,29,0x677789,()->{if(view!=null)view.back();});
         p.button("Home",94,592,72,29,0x677789,()->navigate(HOME));
-        p.button("Open in browser",173,592,177,29,0x677789,()->external(p));
+        p.button(BrowserLinks.label(),173,592,177,29,0x677789,()->external(p));
     }
     boolean click(Phone p,int x,int y){
         if(view!=null&&view.frame()!=null&&x>=0&&x<GoogleView.WIDTH&&y>=TOP&&y<TOP+GoogleView.HEIGHT){

@@ -6,22 +6,28 @@ import static dev.pocket.Display.*;
 
 /** First screen of Wi-Fi. Network work belongs to NetworkUI workers, never the render loop. */
 final class PairSetup {
-    private enum Page { HOME, CREATE, RESUME, PASTE, LIST, REMOVE, STOP, KEY }
+    private enum Page { HOME, CONSENT, CLOUD, RESTORE, NOTICE, CREATE, RESUME, PASTE, LIST, REMOVE, STOP, KEY }
+    private static final boolean DISCORD_LOGIN=true;
+    private long reviewAfter;
     private Page page=Page.HOME;
+    DiscordLinkScreen discordLogin=new DiscordLinkScreen(java.net.URI.create("https://pocket-relay.worcesterwill1-3a3.workers.dev"));
+    private boolean offered;
     private PeerHub.Code code;
     private RelayPairs.Friend selected;
     private List<String> addresses=List.of();
     private int choice,offset;
     private boolean remember,waiting,runAfterLogin;
     private String notice="",preferred="";
-    private long expires;
+    private long expires,numberPromptAfter,moveAfter;
     static String key(Phone p){return "personal.autostart."+p.net.me;}
     static String last(Phone p){return "personal.last."+p.net.me;}
     private static boolean ready(Phone p){return p.page.equals("Wi-Fi")&&p.focused&&!p.net.incoming&&!p.alarm&&!p.shell.guarded(p);}
     private void reset(){
-        page=Page.HOME;selected=null;code=null;notice="";waiting=runAfterLogin=false;expires=0;addresses=List.of();
+        if(page==Page.CLOUD)discordLogin.close();
+        reviewAfter=0;
+        moveAfter=0;numberPromptAfter=0;page=Page.HOME;selected=null;code=null;notice="";waiting=runAfterLogin=false;expires=0;addresses=List.of();
     }
-    void leave(){reset();offset=0;}
+    void leave(){offered=false;reset();offset=0;}
     void failed(){reset();}
     void started(){if(waiting){waiting=false;runAfterLogin=true;}}
     boolean back(){
@@ -37,6 +43,7 @@ final class PairSetup {
         for(int i=0;i<values.size();i++)if(PrivateHost.overlay(values.get(i))==vpn){choice=i;break;}
     }
     void tick(Phone p,NetworkUI ui,boolean visible){
+        if(page==Page.CLOUD&&p.page.equals("Wi-Fi")&&!p.focused&&!p.net.incoming&&!p.alarm&&!ui.hosting())return;
         if(!visible){if(page!=Page.HOME||waiting||runAfterLogin||!notice.isEmpty())reset();return;}
         if(expires>0&&System.nanoTime()>expires){reset();notice="Review expired. Try again.";}
         if(runAfterLogin&&p.net.online&&ui.hub()!=null)finish(p,ui.hub());
@@ -146,6 +153,39 @@ final class PairSetup {
         p.button("Done",181,496,160,41,0x556682,this::reset);
         p.mid("Tap a device to manage the pairing.",180,574,14,p.sub);
     }
+    private void restoreButton(Phone p,NetworkUI ui){
+        p.button("Restore number",29,326,302,39,0x147765,()->{
+            if(!ready(p)||!ui.available()||ui.hosting()||p.net.online)return;
+            if(p.net.cloudMode){
+                if(!p.net.offerNewNumber)return;
+                p.net.disconnect();
+            }else if(page!=Page.CLOUD||!p.net.status.equals("Offline"))return;
+            reset();page=Page.RESTORE;moveAfter=System.nanoTime()+1_000_000_000L;
+        });
+    }
+    // A local review only. No session, device lookup or request until a separate tap.
+    private void beforeCloud(Phone p,NetworkUI ui){
+        p.rect(15,165,330,413,21,p.tile);
+        p.mid("POCKET CLOUD",180,193,-13,p.accent);
+        p.mid("Before you connect",180,225,-21,p.ink);
+        p.mid("You’re responsible for how you use",180,260,15,p.ink);
+        p.mid("Pocket and what you share.",180,281,15,p.ink);
+        p.mid("As Pocket’s creator, I’m not liable",180,313,15,p.ink);
+        p.mid("for how you use the app, except",180,334,15,p.ink);
+        p.mid("where the law says otherwise.",180,355,15,p.ink);
+        p.mid("Pocket links your Discord ID to your",180,389,14,p.sub);
+        p.mid("number and checks this device. Sign in",180,409,14,p.sub);
+        p.mid("with the same Discord to get it back.",180,429,14,p.sub);
+        p.button("Stay offline",30,455,300,43,0x626f84,this::reset);
+        final long review=reviewAfter;
+        boolean enabled=review!=0&&System.nanoTime()>=review;
+        p.button("Agree & continue",30,511,300,44,enabled?BLUE:0x626f84,()->{
+            if(!enabled||page!=Page.CONSENT||review!=reviewAfter||System.nanoTime()>=expires||
+                    !ready(p)||!ui.available()||ui.hosting()||p.net.online||p.net.cloudMode||
+                    !p.net.status.equals("Offline"))return;
+            reset();page=Page.CLOUD;
+        });
+    }
     void draw(Phone p,NetworkUI ui){
         PeerHub hub=ui.hub();
         if(!ui.available()||waiting||runAfterLogin){
@@ -176,7 +216,7 @@ final class PairSetup {
             p.button("Forget phone",183,444,156,43,RED,()->{ui.forgetPair(p,f);reset();});return;
         }
         if(hub!=null&&(page==Page.KEY||hub.busy())){
-            p.mid(hub.busy()?"Waiting for approval":"My device",180,211,-22,p.ink);
+            p.mid(hub.busy()?"Pairing in progress…":"My device",180,211,-22,p.ink);
             p.mid(hub.endpoint(),180,249,15,p.sub);
             p.mid("My device fingerprint",180,304,-16,p.ink);
             NetworkUI.fingerprint(p,hub.fingerprint(),343);
@@ -185,6 +225,14 @@ final class PairSetup {
             else p.button("Cancel pairing",60,460,240,43,0x677789,hub::cancelJoin);
             return;
         }
+        if(p.net.cloudMode){DiscordLinkScreen.connected(p,this::reset);return;}
+        if(!offered&&page==Page.HOME&&!ui.hosting()&&!p.net.online&&p.net.status.equals("Offline")&&ready(p)){
+            offered=true;page=Page.CONSENT;long now=System.nanoTime();
+            reviewAfter=now+1_000_000_000L;expires=now+120_000_000_000L;
+        }
+        if(page==Page.CONSENT){beforeCloud(p,ui);return;}
+        if(page==Page.CLOUD&&!ui.hosting()&&!p.net.online&&!p.net.cloudMode){discordLogin.draw(p,this::reset);return;}
+        if(page==Page.CLOUD||page==Page.RESTORE||p.net.cloudMode){reset();return;}
         boolean guest=!ui.hosting()&&(p.net.online||!p.net.status.equals("Offline"));
         long left=hub==null?0:hub.remaining();
         if(left>0){
@@ -196,9 +244,22 @@ final class PairSetup {
             p.button("Cancel code",72,310,216,38,0x68768a,hub::cancel);
         }else{
             p.rect(15,165,330,182,20,p.tile);
-            p.text("Pair phones",31,194,-19,p.ink);
-            p.text("Both phones need the same network",31,222,14,p.sub);
-            p.text("or a private VPN like Tailscale.",31,243,14,p.sub);
+            if(!guest&&!ui.hosting()){
+                p.button("Pocket Cloud   ·   Verify with Discord",27,177,305,45,BLUE,()->{
+                    if(page==Page.HOME&&ready(p)&&ui.available()&&!ui.hosting()&&!p.net.online&&
+                            !p.net.cloudMode&&p.net.status.equals("Offline")){
+                        reset();page=Page.CONSENT;
+                        long now=System.nanoTime();
+                        reviewAfter=now+1_000_000_000L;
+                        expires=now+120_000_000_000L;
+                    }
+                });
+                p.mid("Pair locally on one LAN or private VPN",180,248,14,p.sub);
+            }else{
+                p.text("Pair phones",31,194,-19,p.ink);
+                p.text("Both phones need the same network",31,222,14,p.sub);
+                p.text("or a private VPN like Tailscale.",31,243,14,p.sub);
+            }
             if(guest)p.button("Manage guest connection",31,270,298,48,0x596b87,ui::showLegacy);
             else{
                 p.button("Create code",27,270,147,48,BLUE,()->open(p,ui,Page.CREATE));

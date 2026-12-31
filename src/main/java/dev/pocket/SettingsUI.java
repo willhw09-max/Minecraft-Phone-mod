@@ -25,8 +25,9 @@ final class SettingsUI {
     }
     private List<Group> groups(Phone p){
         return List.of(
-            new Group("CONNECTIVITY",List.of(
-                route("wifi","Wi-Fi & calling",p.net.online?"Connected":"Set up","internet network phone face time relay pair friends code",0x007aff,()->p.open("Wi-Fi"))
+            new Group("BASICS",List.of(
+                route("wifi","Wi-Fi & calling",p.net.online?"Connected":"Set up","internet network phone face time relay pair friends code discord cloud",0x007aff,()->p.open("Wi-Fi")),
+                route("guide","User Guide","","help manual how to instructions tips phone guide controls discord recovery troubleshooting",0xf28a24,()->p.open("User Guide"))
             )),
             new Group("DISPLAY & APPEARANCE",List.of(
                 route("wall","Wallpaper & case",p.album.get("wall",Display.WALLS[0]),"background color customize",0x36a6bb,()->p.open("Wallpaper")),
@@ -72,7 +73,9 @@ final class SettingsUI {
             p.rect(15,y,330,64,12,p.tile);
             p.person(p.net.me,48,y+32,23);
             p.text(p.fit(p.net.me,246,-17),82,y+22,-17,p.ink);
-            p.text(p.net.online?"Connected phone account":"Local phone account",82,y+43,13,p.sub);
+            p.text(p.net.online?(p.net.cloudMode?"Pocket Cloud   ·   "+Phone.formatNumber(p.net.number):"Private network"):"Offline",82,y+43,14,p.sub);
+            p.right("›",330,y+31,23,p.sub);
+            if(y+64>TOP)p.hit(15,Math.max(TOP,y),330,y+64-Math.max(TOP,y),()->p.open("Wi-Fi"));
             y+=80;
         }
         for(Group group:visible){
@@ -96,15 +99,15 @@ final class SettingsUI {
             int pos=TOP+(BOTTOM-TOP-h)*p.scroll/p.limit;
             p.tint(352,pos,3,h,2,p.sub,90);
         }
-        header(p);
+        header(p,"Settings",QUERY);
     }
-    private void header(Phone p){
+    static void header(Phone p,String heading,String QUERY){
         p.rect(0,26,360,102,0,p.paper);
         Graphics2D q=(Graphics2D)p.g.create();
         q.setColor(new Color(p.accent));q.setStroke(new BasicStroke(2f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
         q.drawLine(19,37,13,43);q.drawLine(13,43,19,49);q.dispose();
         p.text("Back",25,43,14,p.accent);p.hit(5,29,75,27,p::back);
-        p.text("Settings",16,68,-30,p.ink);
+        p.text(heading,16,68,-30,p.ink);
         int searchColor=p.dark?0x1c1c1e:0xe3e3e8;
         p.rect(16,88,328,34,10,searchColor);
         q=(Graphics2D)p.g.create();q.setColor(new Color(p.sub));q.setStroke(new BasicStroke(2f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
@@ -149,6 +152,13 @@ final class SettingsUI {
         Graphics2D q=(Graphics2D)p.g.create();
         q.translate(x,y);q.setColor(Color.WHITE);q.setStroke(new BasicStroke(1.7f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
         switch(type){
+            case "guide" -> {
+                Path2D book=new Path2D.Double();
+                book.moveTo(14,8);book.quadTo(10,5,4.5,6.5);book.lineTo(4.5,20);
+                book.quadTo(10,18.5,14,21.5);book.quadTo(18,18.5,23.5,20);
+                book.lineTo(23.5,6.5);book.quadTo(18,5,14,8);book.closePath();
+                q.draw(book);q.drawLine(14,8,14,21);
+            }
             case "wifi" -> {q.drawArc(3,8,22,15,37,106);q.drawArc(7,12,14,10,34,112);q.drawArc(11,16,6,5,30,120);q.fillOval(12,20,4,4);}
             case "wall" -> {q.drawRoundRect(6,5,16,18,3,3);q.fillOval(9,8,4,4);Path2D m=new Path2D.Double();m.moveTo(7,20);m.lineTo(12,15);m.lineTo(15,18);m.lineTo(19,12);m.lineTo(21,18);q.draw(m);}
             case "display" -> {q.setFont(new Font(Display.family,Font.BOLD,13));q.drawString("A",4,18);q.setFont(new Font(Display.family,Font.PLAIN,10));q.drawString("a",16,19);}

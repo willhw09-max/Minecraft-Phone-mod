@@ -92,7 +92,7 @@ final class PhotoShare {
         p.text("Share",21,221,-21,WHITE);p.right("Done",333,222,-15,0x6badff);p.hit(259,202,88,42,p::back);
         p.rect(15,247,330,312,17,ROW);
         row(p,0,"Send in Messages",()->{messages=true;p.scroll=0;});
-        row(p,1,"Toss to someone nearby",()->p.open("Nearby Toss"));
+        row(p,1,p.net.cloudMode?"Nearby Toss  ·  Private relay":"Toss to someone nearby",()->p.open("Nearby Toss"));
         row(p,2,p.album.pathOf(p.photo)==null?"Save to Library":"Add to an album",()->{
             if(p.album.pathOf(p.photo)==null)save(p);else p.open("Photo Albums");
         });
@@ -100,11 +100,11 @@ final class PhotoShare {
         row(p,4,exporting?"Copying…":"Copy to Screenshots",()->export(p));
         symbol(p,5,41,533);
         PhotoDetails d=p.album.detailsOf(p.photo);
-        boolean has=d!=null&&!d.coordinates().isEmpty();
+        boolean has=!p.net.cloudMode&&d!=null&&!d.coordinates().isEmpty();
         p.text("Include capture XYZ",68,532,-15,has?WHITE:SUB);
         p.rect(284,520,45,26,13,include?GREEN:has?0x77777d:0x55555b);p.dot(include?316:297,533,11,has?WHITE:SUB);
         if(has)p.hit(15,507,330,52,()->include=!include);
-        String hint=!has?"This photo has no saved position.":include?"Messages only  ·  "+d.coordinates():"Messages will leave coordinates out.";
+        String hint=p.net.cloudMode?"Cloud photos exclude coordinates.":!has?"This photo has no saved position.":include?"Messages only  ·  "+d.coordinates():"Messages will leave coordinates out.";
         p.mid(p.fit(hint,323,13),180,577,13,include?0xffcc66:SUB);
         p.mid("Toss and Screenshots exclude location.",180,597,13,SUB);
     }
@@ -112,7 +112,7 @@ final class PhotoShare {
         if(!p.net.online)return List.of();
         List<String> names=toss?nearby.get():List.copyOf(p.net.contacts);
         return names.stream().filter(name->!name.equals(p.net.me)&&p.net.contacts.contains(name)&&!p.net.blocked.contains(name))
-            .filter(name->!toss||(p.net.snapSupported&&p.net.present.contains(name))).distinct().sorted().toList();
+            .filter(name->!p.net.cloudMode||p.net.present.contains(name)).filter(name->!toss||(p.net.snapSupported&&p.net.present.contains(name))).distinct().sorted().toList();
     }
     private void picker(Phone p,boolean toss){
         List<String> friends=candidates(p,toss);
@@ -121,8 +121,8 @@ final class PhotoShare {
         p.mid(toss?"Nearby Toss":"Messages",180,179,-22,WHITE);
         p.mid(toss?"Online friends within 16 blocks":"Choose a friend",180,207,14,SUB);
         if(!toss)p.hit(0,29,82,44,()->{messages=false;selected="";p.scroll=0;});
-        String issue=!p.net.online?"Connect to your relay first":toss&&!p.net.snapSupported?"Update the relay to use Snap":
-            friends.isEmpty()?toss?"No eligible friends nearby":"No accepted contacts":"";
+        String issue=!p.net.online?"Connect to your relay first":toss&&p.net.cloudMode?"Nearby Toss needs a private relay":toss&&!p.net.snapSupported?"Update the relay to use Snap":
+            friends.isEmpty()?toss?"No eligible friends nearby":p.net.cloudMode?"No friends online":"No accepted contacts":"";
         if(!issue.isEmpty())p.mid(issue,180,344,-15,SUB);
         int top=232,step=51,bottom=479;
         p.limit=Math.max(0,friends.size()*step-(bottom-top));p.scroll=Math.min(p.scroll,p.limit);
@@ -132,7 +132,7 @@ final class PhotoShare {
             if(y+step>top&&y<bottom){
                 boolean on=name.equals(selected);
                 p.rect(15,y,330,46,12,on?0x153e6d:ROW);p.person(name,45,y+23,16);
-                p.text(p.fit(name,223,-16),73,y+23,-16,WHITE);
+                p.text(p.fit(p.displayPeer(name),223,-16),73,y+23,-16,WHITE);
                 p.dot(317,y+23,10,on?BLUE:SUB);p.dot(317,y+23,on?5:9,on?WHITE:ROW);
                 int y0=Math.max(y,top),y1=Math.min(y+46,bottom);
                 if(y1>y0)p.hit(15,y0,330,y1-y0,()->selected=name);
@@ -141,11 +141,11 @@ final class PhotoShare {
         }
         p.g.setClip(clip);
         PhotoDetails d=p.album.detailsOf(p.photo);
-        String coords=!toss&&include&&d!=null?d.coordinates():"";
+        String coords=!p.net.cloudMode&&!toss&&include&&d!=null?d.coordinates():"";
         p.mid(toss?"One-view Snap  ·  No location":coords.isEmpty()?"Photo only":"Photo + "+coords,180,500,-14,WHITE);
-        p.mid(toss?"They can open or dismiss it within 60 seconds.":"Check the recipient before sending.",180,524,13,SUB);
+        p.mid(toss?"They can open or dismiss it within 60 seconds.":p.net.cloudMode?"Encrypted for this contact.":"Check the recipient before sending.",180,524,13,SUB);
         String name=selected;
-        p.button(name.isEmpty()?"Choose a friend":p.fit((toss?"Toss to ":"Send to ")+name,270,-14),
+        p.button(name.isEmpty()?"Choose a friend":p.fit((toss?"Toss to ":"Send to ")+p.displayPeer(name),270,-14),
             26,552,308,46,name.isEmpty()?0x444449:BLUE,()->{
                 if(name.isEmpty())return;
                 if(p.photo!=attached||!name.equals(selected)||!candidates(p,toss).contains(name)){

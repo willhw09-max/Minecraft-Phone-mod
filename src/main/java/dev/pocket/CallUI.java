@@ -95,7 +95,7 @@ final class CallUI {
         p.text("Cancel",19,76,15,0x77baff);
         p.hit(5,51,78,48,()->s.open(p,Sheet.NONE));
         p.mid(add?"Add People":"People",180,75,-18,WHITE);
-        if(!add){
+        if(!add&&!c.cloudMode){
             p.right("Add",337,76,-15,0x77baff);
             p.hit(272,51,83,48,()->s.open(p,Sheet.ADD));
         }
@@ -114,7 +114,7 @@ final class CallUI {
             boolean pinned=n.equals(s.pin);
             String note=self?"You":here?"In this call":waiting?"Ringing":!c.present.contains(n)?"Offline":"Available";
             int x=add?66:38;
-            p.person(n,x,cy,20);p.text(p.fit(n,191,-16),x+34,cy-9,-16,WHITE);
+            p.person(n,x,cy,20);p.text(p.fit(p.displayPeer(n),191,-16),x+34,cy-9,-16,WHITE);
             p.text(note,x+34,cy+11,13,here?0x57da94:0xaaaab1);
             p.rect(x+33,cy+30,344-(x+33),1,0,0x29292f);
             if(add){
@@ -153,7 +153,7 @@ final class CallUI {
         if(image!=null)p.cover(image,x,y,w,h,16);
         else p.person(n,x+w/2,y+(h-22)/2,Math.min(49,h/4));
         int base=y+h-23;
-        String label=p.fit(n,w-33,-13);
+        String label=p.fit(p.displayPeer(n),w-33,-13);
         p.tint(x+7,base-13,p.width(label,-13)+21,25,13,BLACK,158);
         p.dot(x+17,base,3,waiting?0xffba4d:0x41df88);
         p.text(label,x+23,base,-13,WHITE);
@@ -176,7 +176,11 @@ final class CallUI {
         int count=Math.min(4,peers.size());String first=s.pin.isEmpty()?peers.getFirst():s.pin;
         if(count==1||!s.pin.isEmpty()){
             BufferedImage image=c.frames.get(first);
-            if(image!=null)p.cover(image,0,0,360,640,0);
+            if(image!=null&&c.cloudMode){
+                // Show the complete Minecraft camera sensor, including both edges of the selfie preview.
+                p.cover(image,0,0,360,640,0);p.tint(0,0,360,640,0,BLACK,195);
+                p.cover(image,0,80,360,480,12);
+            }else if(image!=null)p.cover(image,0,0,360,640,0);
             else{
                 int radius=(int)(82+6*Math.sin(p.now/360.0));
                 p.tint(180-radius,265-radius,2*radius,2*radius,radius,WHITE,29);p.person(first,180,265,73);
@@ -197,33 +201,38 @@ final class CallUI {
         if(p.video()){
             BufferedImage local=p.webcamCall.isEmpty()?p.frame:p.webcamPreview;
             if(local!=null){
-                int w=count>1?59:82,h=count>1?83:117,x=s.previewLeft?13:347-w,y=s.compact?45:91;
+                int w=c.cloudMode?87:count>1?59:82,h=c.cloudMode?116:count>1?83:117,x=s.previewLeft?13:347-w,y=s.compact?45:91;
                 p.tint(x-1,y-1,w+2,h+2,11,WHITE,150);p.cover(local,x,y,w,h,10);p.dot(x+w-9,y+10,4,GREEN);
                 p.hit(x,y,w,h,()->s.previewLeft=!s.previewLeft);
             }
         }
         if(s.compact)return;
         String head=count==1||!s.pin.isEmpty()?first:c.participants.size()+" people";
-        p.mid(p.fit(head,166,-17),180,47,-17,WHITE);
+        p.mid(p.fit(p.displayPeer(head),166,-17),180,47,-17,WHITE);
         p.mid(c.active?Phone.duration(p.now-c.callSince):c.outgoing?"Calling…":"Call ended",180,71,14,WHITE);
         if(!s.pin.isEmpty()){
             p.mid("Grid",41,50,-14,WHITE);p.hit(8,31,70,45,()->s.pin="");
         }
         if(c.active){
             boolean video=c.video;
+            if(c.cloudMode&&video&&!c.camera){
+                p.tint(27,365,306,51,16,BLACK,175);
+                p.mid("Camera shares your Minecraft view",180,381,-14,WHITE);
+                p.mid("Encrypted video. Webcam stays off.",180,400,13,WHITE);
+            }
             action(p,video?46:80,461,c.mic?"mic":"muted",c.mic?"Mute":"Unmute",!c.mic,()->c.mic(!c.mic));
             action(p,video?113:180,461,"speaker","Speaker",c.speaker,()->c.speaker(!c.speaker));
             if(video){
                 action(p,180,461,c.camera?"video":"off",c.camera?"Stop":"Camera",c.camera,p::toggleCallCamera);
                 if(p.webcamCall.isEmpty()){
                     action(p,247,461,"flip",p.callSelfie?"Front":"Rear",p.callSelfie,p::flipCallCamera);
-                    if(Webcam.available()){p.tint(266,34,83,32,16,BLACK,121);p.mid("Webcam",307,50,-13,WHITE);
+                    if(!c.cloudMode&&Webcam.available()){p.tint(266,34,83,32,16,BLACK,121);p.mid("Webcam",307,50,-13,WHITE);
                     p.hit(263,30,90,42,p::openCallWebcam);}
                 }else p.mid("Live",246,461,-13,GREEN);
             }
             action(p,video?314:280,461,"message","Message",false,()->{if(count==1)p.thread(first);else p.open("Messages");});
             action(p,103,554,"people","People",false,()->s.open(p,Sheet.PEOPLE));
-            action(p,257,554,"add","Add",false,()->s.open(p,Sheet.ADD));
+            if(!c.cloudMode)action(p,257,554,"add","Add",false,()->s.open(p,Sheet.ADD));
         }
         p.dot(180,554,32,RED);glyph(g,"end",180,554,WHITE);
         p.hit(145,520,70,75,()->{leave(p);c.hangup();p.back();});

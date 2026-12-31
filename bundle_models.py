@@ -1,5 +1,5 @@
 """Append verified redistributable Qwen2.5 weights to a slim Pocket JAR.
-Usage: python bundle_models.py --model-store PATH --jar build/Pocket-1.10.0.jar --output PATH
+Usage: python bundle_models.py --model-store PATH --jar build/Pocket-1.11.0.jar --output PATH
 Weights are uncompressed GGUF resources (already quantized). No network or model runtime execution.
 """
 import argparse, hashlib, json, pathlib, shutil, zipfile, os
@@ -66,7 +66,7 @@ def main():
                 z.write(source,destination,compress_type=zipfile.ZIP_STORED)
             z.writestr(PREFIX+'bundled-models.properties','\n'.join(props)+'\n',compress_type=zipfile.ZIP_DEFLATED)
             z.writestr(PREFIX+'MODEL-NOTICE.txt',notice,compress_type=zipfile.ZIP_DEFLATED)
-            for doc in ('README.md','GUIDE.md','PAIRING.md','ASSISTANT.md','RELAY.md','CALLING.md','CHANGES.md','PRIVACY.md','SECURITY.md'):
+            for doc in ('README.md','CLOUD.md','GUIDE.md','PAIRING.md','ASSISTANT.md','RELAY.md','CALLING.md','CHANGES.md','ARCADE.md','PRIVACY.md','SECURITY.md'):
                 path=pathlib.Path(__file__).resolve().parent/doc
                 if path.is_file():z.write(path,'META-INF/pocket/'+doc,compress_type=zipfile.ZIP_DEFLATED)
         with zipfile.ZipFile(stage) as z:

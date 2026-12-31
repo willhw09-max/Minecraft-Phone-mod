@@ -1,73 +1,47 @@
-# Pocket Phone Mod
+# Pocket
 
-I saw iVeggie's phone mod in Minecraft and wanted to make a phone I could hold and use while walking around my world. Pocket is my own take on it. You can make a video call while your friends are on different servers, take selfies, record clips or challenge someone to a game.
+Your friend can be on a different Minecraft server and still see what you’re building. Press **K** to pull out your phone, start a video call or challenge them to a game of pool.
 
-This is a **1.10.0 beta**. Start with [what changed](CHANGES.md), the [user guide](GUIDE.md) or the [relay guide](RELAY.md).
+[Download 1.11.0](#downloads) · [Set up a call](CLOUD.md) · [User guide](GUIDE.md) · [Discord](https://discord.gg/QwmKujGrPa)
 
-## New in 1.10.0
+![Pocket’s Home Screen, Contacts, Messages and App Store](docs/images/home.png)
 
-I did use some vibe coding assistance on this update. I also wanted the phone to support more powerful custom local LLMs, so you aren’t limited to the two models included with Pocket.
+## Downloads
 
-**Pair two hosts from Settings → Wi-Fi & calling.** One person creates a private code, their friend pastes it and the first person approves. Each keeps their own phone number and relay. Both PCs need a shared LAN or a configured private VPN. See the [pairing walkthrough](PAIRING.md).
+**Pick Slim if you just want the phone.** It has the same calls, camera, games and offline guide as Full. Full adds two Qwen2.5 models for [Pocket Assistant](ASSISTANT.md). Chatting with a model also needs Ollama running on your computer.
 
-## Choose one download
+| Minecraft Java | Java | Fabric Loader | Fabric API | Slim · 2.6 MiB | Full · 1.29 GiB |
+| --- | --- | --- | --- | --- | --- |
+| **1.20.1** | 17+ | 0.20.1+ | 0.92.2+ | [Slim for 1.20.1](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.0/Pocket-1.11.0-mc1.20.1-slim.jar) | [Full for 1.20.1](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.0/Pocket-1.11.0-mc1.20.1.jar) |
+| **1.21.11** | 21+ | 0.20.1+ | 0.141.7+ | [Slim for 1.21.11](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.0/Pocket-1.11.0-mc1.21.11-slim.jar) | [Full for 1.21.11](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.0/Pocket-1.11.0-mc1.21.11.jar) |
+| **26.3** | 25+ | 0.19.5+ | 0.170.0+ | [Slim for 26.3](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.0/Pocket-1.11.0-mc26.3-slim.jar) | [Full for 26.3](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.0/Pocket-1.11.0-mc26.3.jar) |
 
-| File | What's included |
-| --- | --- |
-| Pocket-1.10.0-mc1.21.11.jar | 1.21.11 with both local models |
-| Pocket-1.10.0-mc1.21.11-slim.jar | 1.21.11 without model files |
-| Pocket-1.10.0.jar | 26.3 plus Qwen2.5 0.5B and 1.5B model files |
-| Pocket-1.10.0-slim.jar | 26.3 without model files |
+1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for your version of Minecraft Java Edition. Download the matching [Fabric API](https://modrinth.com/mod/fabric-api/versions).
+2. Close Minecraft. Put Fabric API and **one** Pocket JAR in your profile’s `mods` folder. Remove the previous Pocket JAR. Keep the `pocket` folder with your photos, chats and device information.
+3. Start Fabric, enter a world and press **K**. Click the lock screen. **J** shows or hides the phone in your hand. **Esc** returns to the game.
 
-The slim JAR contains the complete phone. Both editions include the offline Minecraft guide. Conversational AI requires a local Ollama runner. See [Assistant setup](ASSISTANT.md).
+Pocket runs on each player’s computer. The Minecraft server doesn’t need the mod.
 
-## Install
+## Your first call
 
-1. Use [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1. For Minecraft Java **1.21.11**, use Java 21 or later and Fabric API 0.141.7+1.21.11. For **26.3**, use Java 25 and Fabric API 0.170.0+26.3.
-2. Put Fabric API and **one** Pocket JAR in the profile's mods folder. Remove older Pocket builds from that folder. Keep the separate relay.jar outside it.
-3. Enter a world. Press **K** to open or focus the phone and click the lock screen. Press **Esc** to put it away. **J** lowers the focused phone outside text fields and toggles the held phone while walking. For lower memory use try Settings → Display → 360p.
+Open **Settings → Wi-Fi & calling** and choose **Pocket Cloud** if the notice isn’t already open. Read the notice, choose **Agree & continue** and get a code. In [Files Pocket Phone](https://discord.gg/QwmKujGrPa), use `/pocket link` in **#verify-pocket**. Enter the code in the private form. Check both screens before approving.
 
-## What's on the phone?
+Once you’re connected, go to **Phone → Keypad** and copy your number. One of you adds the other in **Contacts → +**. Accept the request and compare the safety codes together. Tap your friend’s name to call.
 
-- Calling and texting, group calls, voice messages, photos, and online/offline friend status.
-- Front and back cameras, selfie poses, photo albums, a password-protected hidden album, and video recording and playback.
-- Google and YouTube, which use a local Chrome or Edge browser in the background.
-- An App Store with Maps, Notes, Weather, Music, Snap, Assistant and eleven mini-games, plus eight more in Arcade.
-- An AI helper that can answer basic Minecraft questions, see the commands your server actually advertises, and use web search if you turn it on. You can choose a built-in model or import your own supported GGUF model.
-- Custom phone cases, wallpapers, light and dark mode, and ringtones.
+If you can’t see the command, ask a server moderator to check your access. Keep your code out of chat.
 
-## Calling across servers
+Already linked a number? [Get it back on a new profile](CLOUD.md#moving-to-another-profile). For a local network, [pair two phones](PAIRING.md) or [host a group](RELAY.md). Both private options work without Discord.
 
-Install Pocket on each player's client. The Minecraft servers need no mod. Paired phones can call each other directly while both are online. For groups, choose **Wi-Fi & calling → Guest invites & hosting** and give each friend an invite for their exact username. They open the same menu and select **Join**. See [relay setup](RELAY.md) and [how calling works](CALLING.md).
+## Finding your way around
 
-Share codes and invitations privately. A shared host can see network addresses and read relayed messages and call media. Numbers work inside a relay or with a paired contact. A running shared relay can queue messages for offline contacts. Paired connections require both friends online. See [privacy](PRIVACY.md).
+Open **Settings → User Guide** and search for a word like *photos*, *number* or *wallpaper*. Each article has a shortcut to the screen it describes.
 
-## Beta feedback
+![Settings and the searchable User Guide in dark mode](docs/images/guide-dark.png)
 
-Google can ask for manual verification. Website speed depends on the browser and hardware. Normal video targets 60 fps. Mic audio is optional for a single recording. Physical webcam sharing is limited to 26.3. Actual frame rates vary. Small AI models can make mistakes.
+[What changed](CHANGES.md) · [Calls and video](CALLING.md) · [Games](ARCADE.md) · [Building from source](BUILDING.md)
 
-If you find a bug, include your Minecraft and Pocket versions, other mods and the steps to reproduce it. Redact private information from any screenshots or logs. Follow [security reporting](SECURITY.md) for sensitive issues.
+[Privacy](PRIVACY.md) · [Cloud terms](TERMS.md) · [Report a problem](SECURITY.md) · [Release files and checksums](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.0)
 
-## Build
-
-Use JDK 25 on PATH or set JAVA_HOME, plus Python 3.10 or newer. From the extracted source directory run the following.
-
-```text
-python dependencies.py
-python build.py --test
-```
-
-Dependencies are downloaded to a sibling `deps` directory and checked against the published hashes. Minecraft and Fabric binaries are not included in the source. The build produces the slim mod and standalone relay in `build`. To produce the full single-JAR bundled-model edition, run bundle_models.py against a verified local Ollama model store (see --help). Tests use temporary data and loopback connections. To include the optional TLS pair, create the test keystore from RELAY.md and set POCKET_TEST_CERT to its absolute path before testing. For artwork regeneration only, use Pillow and NumPy and run `python -B art/gallery.py`. The generated artwork is already present.
-
-For 1.21.11, run these commands from the same source directory. The remapper targets Java 21 and uses the local 1.21.11 vanilla recipe data. The production tests run against the remapped JAR. The 1.21.11 build stores its dependencies in the sibling mc12111 directory.
-
-```text
-python port121/deps.py
-python port121/build.py --probe --test
-```
-
-## Credits
-
-Inspired by iVeggie's Minecraft phone mod. Pocket is an independent implementation. The included Qwen2.5 models carry their own Apache 2.0 license. This license applies to those models only.
+Thanks to iVeggie for the original phone mod that inspired me to build my own. I used coding assistance while developing Pocket. The bundled Qwen2.5 models have their own Apache 2.0 license. It covers the model files only.
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.

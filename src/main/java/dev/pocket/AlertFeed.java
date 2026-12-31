@@ -39,7 +39,7 @@ final class AlertFeed {
         // Hide identity before constructing the UI row, including any available avatar.
         boolean anonymous=p.album.yes("alerts.anonymous");
         if(anonymous||p.album.yes("alerts.private"))detail=kind.label;
-        return new Tile(new Key(kind,peer,id,p.net.accountEpoch),anonymous?kind.icon:peer,detail,count,time);
+        return new Tile(new Key(kind,peer,id,p.net.accountEpoch),anonymous?kind.icon:p.displayPeer(peer),detail,count,time);
     }
     List<Tile> rows(Phone p){
         sync(p);

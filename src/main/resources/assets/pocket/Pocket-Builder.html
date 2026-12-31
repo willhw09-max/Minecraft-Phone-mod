@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+<title>Pocket Studio • App builder</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#192638;background:#f1f4f8}header,.row,nav,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{background:#132237;color:white;padding:18px max(4vw,18px);position:sticky;top:0;z-index:3}header strong{font-size:20px;letter-spacing:-.7px}header small{color:#b9c9d9}
+.logo{border:2px solid #52ecc3;border-radius:9px;width:24px;height:31px;display:grid;place-items:end center;padding:4px}.logo:after{content:'';background:#52ecc3;width:9px;height:2px}
+button,select,input,textarea{font:inherit;border:1px solid #cbd5e1;border-radius:10px;background:white;color:inherit;padding:10px 12px;min-width:0}
+input,textarea{width:100%;margin-top:5px}input[type=color]{height:45px;padding:4px}textarea{resize:vertical}button,select{cursor:pointer}button{font-weight:650;font-size:14px}button:hover{filter:brightness(.94)}button:disabled{opacity:.4;cursor:default}button:focus-visible,input:focus,select:focus,textarea:focus{outline:3px solid #46acdf}
+.spacer{flex:1}.primary{background:#1762d7;color:white;border:0}.save{background:#5af0c7;color:#102e35;border:none}.open{background:#273950;border-color:#435a72}
+main{max-width:1150px;margin:34px auto;padding:0 28px;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:46px}
+h1,h2,h3,p{margin:0}h1{font-size:31px;letter-spacing:-1px}h2{font-size:20px;letter-spacing:-.5px;margin:14px 0}small,.muted,label{color:#53677e;font-size:13px}label{display:block;font-weight:600}label input,label textarea{color:#14283d;font-weight:400;font-size:15px}
+.grid{display:grid;grid-template-columns:1.6fr 1fr;gap:13px}.panel{background:white;padding:19px;border:1px solid #dbe2eb;border-radius:17px;margin:13px 0}
+#blocks .panel{padding:14px 18px}.panel .row{margin-bottom:9px}.tools button{padding:4px 10px}.tools{display:flex;gap:5px}.chip{background:#e7f0ff;color:#184ea9;padding:4px 10px;border-radius:8px;font-weight:700;font-size:13px}
+aside{position:sticky;top:100px;align-self:start;text-align:center}.device{margin:15px auto;max-width:362px;background:#f1f1f6;border:9px solid #132135;border-radius:43px;box-shadow:0 20px 45px #18345620;overflow:hidden;text-align:left}
+#view{height:min(51vh,510px);min-height:290px;overflow:auto;padding:5px 13px;scrollbar-width:thin}.screenbar{display:flex;align-items:center;gap:10px;padding:19px 20px 11px;overflow-wrap:anywhere}.badge{display:grid;place-items:center;min-width:49px;height:49px;border-radius:14px;font-size:19px;font-weight:800}
+.tile{background:white;padding:13px 15px;margin-bottom:10px;border-radius:15px;overflow-wrap:anywhere}.tile p{margin-top:6px;color:#52647a}.tile button{border-radius:30px;padding:6px 13px}.tile .row{margin-top:8px}.tile input[type=checkbox]{width:21px;height:21px;accent-color:#148561}progress{width:100%;height:8px}.handle{width:104px;height:5px;border-radius:6px;background:#142339;margin:14px auto}
+#status{color:#175594;font-weight:600;min-height:22px}#status.bad{color:#a82939}.guide{max-width:360px;margin:22px auto;text-align:left;font-size:14px}.guide p{margin:6px 0}code{color:#1651a1}
+nav{margin:16px 0 26px}nav button{padding:7px 11px}footer{margin:14px auto 38px;text-align:center}#notice{color:#6afbd3;font-size:13px}
+@media(max-width:800px){main{grid-template-columns:1fr;margin-top:16px;padding:0 14px;gap:8px}aside{position:static}header{position:static}header small{display:none}.grid{grid-template-columns:1fr 1fr}}
+</style>
+<header><div class=logo></div><strong>Pocket Studio</strong><small>Offline app builder</small><div class=spacer></div><span id=notice role=status></span><button class=open id=load>Open file</button><input type=file accept=".pocketapp" id=file hidden><button class=save id=export>Export .pocketapp ↓</button></header>
+<main><section><h1>Build an app</h1><p class=muted>Choose a starter, edit its blocks, then try it on the phone.</p>
+<nav id=templates></nav>
+<div class=panel><div class=row><b>App details</b><div class=spacer></div><button id=newid>New ID for a copy</button></div>
+<div class=grid><label>Name<input id=name maxlength=24></label><label>Creator<input id=author maxlength=24></label>
+<label>App ID<input id=id maxlength=40 spellcheck=false></label><div class=grid><label>Icon text<input id=icon maxlength=3></label><label>Color<input id=color type=color></label></div></div>
+<small>Keep the ID for updates. Use a new one to publish a different app.</small></div>
+<div class=row><h2>Blocks</h2><div class=spacer></div><span id=count class=muted></span></div>
+<div id=blocks></div><div class=row><select id=kind aria-label="Block type"></select><button class=primary id=add>+ Add block</button></div>
+</section><aside><div class=bar><strong>Interactive preview</strong><div class=spacer></div><button id=reset>Reset preview</button></div>
+<div class=device><div class=screenbar><span class=badge id=badge></span><div><h3 id=title></h3><small id=by></small></div></div><div id=view></div><div class=handle></div></div>
+<div id=status role=status></div>
+<div class=guide><b>Install on Pocket beta.5 or newer</b><p>1. Export the file and open Minecraft.</p><p>2. Drag it onto <b>App Store → My Apps</b> and tap <b>GET</b>. You can also copy it into <code>pocket/apps</code> or <code>mods</code> in the game profile.</p><p>3. For updates, replace the existing file. Only share the <code>.pocketapp</code> file.</p><small>Preview values are temporary. Saved notes and progress stay on each player's computer. Avoid storing secrets.</small></div>
+</aside></main><footer class=muted>Works offline • No account required • Export a file to keep your work</footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),el=(tag,text,css)=>{let n=document.createElement(tag);if(text!=null)n.textContent=text;if(css)n.className=css;return n};
+const btn=(text,fn,css)=>{let n=el('button',text,css);n.onclick=fn;return n};
+const kinds={check:'Checklist item',goal:'Progress goal',counter:'Counter',text:'Information',note:'Saved note',dice:'Dice roller',card:'Flashcard'};
+const samples=[
+['Mining kit','MK','#146857',[['goal','Diamonds collected','32'],['check','Pack food and torches'],['check','Bring a water bucket'],['note','Base coordinates'],['counter','Caves explored']]],
+['Study deck','SD','#6840bd',[['text','Quick practice','Try answering each question before revealing the other side.'],['card','How many sides does a hexagon have?','Six'],['card','What is 12 × 12?','144'],['counter','Correct answers']]],
+['Game night','GN','#af375f',[['dice','Roll for initiative','20'],['counter','Team one'],['counter','Team two'],['goal','Rounds played','5']]],
+['Blank','A','#1d5fbd',[['text','Welcome','Write a short introduction here.']]]];
+let app,values={},dirty=false;
+const uid=()=> 'b'+crypto.getRandomValues(new Uint32Array(2)).join('').slice(0,16);
+function change(){dirty=true;$('notice').textContent='Unsaved edits';preview()}
+function confirmChange(){return !dirty||confirm('Replace your unsaved edits?')}
+function start(i){
+ if(!confirmChange())return;
+ let [name,icon,color,rows]=samples[i];
+ app={format:1,id:name.toLowerCase().replaceAll(' ','-')+'-'+uid().slice(-6),name,author:'Player',icon,color,blocks:rows.map(([type,label,value=''])=>({id:uid(),type,label,value}))};sync();
+}
+function sync(){
+ dirty=false;values={};$('notice').textContent='';
+ for(let k of ['name','author','id','icon','color']){$(k).value=app[k];$(k).oninput=()=>{app[k]=$(k).value;change()}}
+ edit();preview()
+}
+samples.forEach((s,i)=>$('templates').append(btn(s[0],()=>start(i))));
+for(let [k,v] of Object.entries(kinds))$('kind').add(new Option(v,k));
+$('newid').onclick=()=>{app.id='app-'+uid();$('id').value=app.id;change()};
+$('add').onclick=()=>{
+ if(app.blocks.length>=32)return;
+ let type=$('kind').value;
+ app.blocks.push({id:uid(),type,label:kinds[type],value:({goal:'10',dice:'6',text:'Your text',card:'Answer'})[type]||''});
+ edit();change();$('blocks').lastChild.scrollIntoView({block:'center'})
+};
+function edit(){
+ let host=$('blocks');host.replaceChildren();$('count').textContent=app.blocks.length+' / 32';$('add').disabled=app.blocks.length>=32;
+ app.blocks.forEach((b,i)=>{
+  let n=el('div',null,'panel'),r=el('div',null,'row'),tools=el('div',null,'tools');
+  function move(to){app.blocks.splice(i,1);app.blocks.splice(to,0,b);edit();change()}
+  let up=btn('↑',()=>move(i-1)),down=btn('↓',()=>move(i+1));up.disabled=!i;down.disabled=i===app.blocks.length-1;
+  up.title='Move up';down.title='Move down';tools.append(up,down,btn('Remove',()=>{app.blocks.splice(i,1);edit();change()}));
+  r.append(el('span',(i+1)+'  '+kinds[b.type],'chip'),el('span','','spacer'),tools);n.append(r);
+  function field(k,hint,max){let l=el('label',hint),f=el(max>50?'textarea':'input');f.maxLength=max;f.value=b[k];f.oninput=()=>{b[k]=f.value.replace(/[\r\n]/g,' ');change()};l.append(f);n.append(l)}
+  field('label',b.type==='card'?'Question':'Label',48);
+  if(['text','card'].includes(b.type))field('value',b.type==='text'?'Body':'Answer',180);
+  if(['goal','dice'].includes(b.type))field('value',b.type==='goal'?'Target':'Sides',5);
+  host.append(n)
+ })
+}
+function valid(a){
+ const ok=(v,m)=>typeof v==='string'&&v.trim()&&v.length<=m&&!/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(v);
+ if(!a||a.format!==1||!ok(a.name,24)||!ok(a.author,24))return 'Enter an app name and creator.';
+ if(!ok(a.id,40)||!/^[a-z][a-z0-9_-]{1,39}$/.test(a.id))return 'ID needs 2–40 lowercase letters, numbers, _ or -. Start with a letter.';
+ if(!ok(a.icon,3)||!/^[A-Za-z0-9]{1,3}$/.test(a.icon)||!/^#[0-9a-f]{6}$/i.test(a.color))return 'Use 1–3 letters or numbers for the icon and a hex color.';
+ if(!Array.isArray(a.blocks)||!a.blocks.length||a.blocks.length>32)return 'Use between 1 and 32 blocks.';
+ let used=new Set();
+ for(let [i,b] of a.blocks.entries()){
+  if(!b||!ok(b.id,24)||!/^[a-z][a-z0-9_-]*$/.test(b.id)||used.has(b.id)||!Object.hasOwn(kinds,b.type)||!ok(b.label,48))return 'Check the label or ID of block '+(i+1)+'.';
+  used.add(b.id);
+  if(['text','card'].includes(b.type)?!ok(b.value,180):['goal','dice'].includes(b.type)?!ok(b.value,5)||!/^[1-9][0-9]{0,4}$/.test(b.value):b.value!=null&&b.value!=='')return 'Check the value of block '+(i+1)+'.'
+ }
+ if(new Blob([JSON.stringify(a)]).size>32768)return 'File exceeds 32 KiB. Shorten the app.';
+ return ''
+}
+function preview(){
+ $('title').textContent=app.name;$('by').textContent=app.author;$('badge').textContent=app.icon;$('badge').style.background=app.color;
+ const rgb=parseInt(app.color.slice(1),16);$('badge').style.color=(rgb>>16)*299+((rgb>>8)&255)*587+(rgb&255)*114>148000?'#111':'white';
+ const err=valid(app);$('status').textContent=err||'Ready to export';$('status').className=err?'bad':'';$('export').disabled=!!err;
+ let v=$('view'),scroll=v.scrollTop;v.replaceChildren();
+ for(let b of app.blocks){
+  let tile=el('div',null,'tile'),r=el('div',null,'row'),key=b.id,val=values[key],t=b.type;
+  tile.append(el('b',b.label));const set=x=>{values[key]=x;preview()};
+  if(t==='text')tile.append(el('p',b.value));
+  else if(t==='check'){let c=el('input');c.type='checkbox';c.checked=!!val;c.onchange=()=>set(c.checked);c.style.float='right';tile.prepend(c)}
+  else if(t==='card'){r.append(btn(val?'Hide':'Reveal',()=>set(!val),'primary'));if(val)r.append(el('p',b.value))}
+  else if(t==='note'){let f=el('input');f.placeholder='Type here';f.maxLength=180;f.value=val||'';f.className='spacer';f.oninput=()=>values[key]=f.value;r.append(f,btn('Save',()=>set(f.value),'primary'))}
+  else if(t==='dice'){r.append(el('b',val||'—','spacer'),btn('Roll d'+b.value,()=>set(1+Math.floor(Math.random()*(+b.value||1))),'primary'))}
+  else{let n=val||0,max=t==='goal'?+b.value:99999;r.append(el('b',n+(t==='goal'?' / '+max:''),'spacer'),btn('−',()=>set(Math.max(0,n-1))),btn('+',()=>set(Math.min(max,n+1)),'primary'),btn('0',()=>set(0)));
+   if(t==='goal'){let bar=el('progress');bar.max=max||1;bar.value=n;bar.style.accentColor=app.color;tile.append(bar)}}
+  if(r.childNodes.length)tile.append(r);v.append(tile)
+ }
+ v.scrollTop=scroll
+}
+$('reset').onclick=()=>{values={};preview()};
+$('export').onclick=()=>{
+ if(valid(app))return;
+ let link=el('a');link.download=app.id+'.pocketapp';link.href=URL.createObjectURL(new Blob([JSON.stringify(app)],{type:'application/octet-stream'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000);dirty=false;$('notice').textContent='Export requested'
+};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f||!confirmChange())return;
+ try{if(f.size>32768)throw Error('File too large');const a=JSON.parse(await f.text()),err=valid(a);if(err)throw Error(err);
+ app={format:1,id:a.id,name:a.name,author:a.author,icon:a.icon,color:a.color,blocks:a.blocks.map(({id,type,label,value=''})=>({id,type,label,value}))};sync()}
+ catch(ex){alert('Cannot open this app. '+ex.message)}
+};
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
+start(0);
+</script></html>
