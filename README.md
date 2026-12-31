@@ -16,7 +16,7 @@ Pocket is a phone for Minecraft Java Edition. Send a picture of your build to a 
 | **1.21.11** | 21+ | 0.20.1+ | 0.141.7+ | [Slim for 1.21.11](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/Pocket-1.11.3-mc1.21.11-slim.jar) | [Full for 1.21.11](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/Pocket-1.11.3-mc1.21.11.jar) |
 | **26.3** | 25+ | 0.19.5+ | 0.170.0+ | [Slim for 26.3](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/Pocket-1.11.3-mc26.3-slim.jar) | [Full for 26.3](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/Pocket-1.11.3-mc26.3.jar) |
 
-[Release notes](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.3) · [SHA-256 checksums](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/SHA256SUMS.txt) · [Verify the signed build](VERIFY.md) · [Source ZIP](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/Pocket-1.11.3-source.zip)
+[Release notes](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.3) · [SHA-256 checksums](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/SHA256SUMS.txt) · [Signed build record](https://github.com/willhw09-max/Minecraft-Phone-mod/attestations/89539098) · [How to verify a file](VERIFY.md) · [Source ZIP](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/Pocket-1.11.3-source.zip)
 
 ## What’s new
 
@@ -29,6 +29,8 @@ Pocket is a phone for Minecraft Java Edition. Send a picture of your build to a 
 [FaceTime](CALLING.md) follows the hand holding the phone. It can send video up to 1080p when both players’ game views, computers and connections allow it.
 
 ## Install or update
+
+If you use direct pairing or private hosting in 1.11.0, [read this before upgrading](RELAY.md). The 1.11.3 phone uses Pocket Cloud for calls and messages.
 
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for your version of Minecraft Java Edition. Download the matching [Fabric API](https://modrinth.com/mod/fabric-api/versions).
 2. Close Minecraft. Put Fabric API and **one** Pocket JAR in your profile’s `mods` folder. Remove the previous Pocket JAR. Keep the `pocket` folder with your photos, chats and device information.

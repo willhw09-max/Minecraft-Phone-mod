@@ -18,14 +18,13 @@ On macOS use `shasum -a 256 Pocket-1.11.3-mc26.3-slim.jar`. On Linux use `sha256
 
 ## Verify the signed build
 
-Open the **Signed build record** at the bottom of the [release notes](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.3). The record covers the six client JARs, the standalone relay ZIP, the Pocket source ZIP and the checksum file. GitHub’s automatically generated source archives and the hosted Pocket Cloud service are separate.
+The [GitHub Actions build](https://github.com/willhw09-max/Minecraft-Phone-mod/actions/runs/53032450097) ran from [commit 30cd6f8](https://github.com/willhw09-max/Minecraft-Phone-mod/commit/30cd6f86837d4496a216b2f883283332e800179a). Open its [signed build record](https://github.com/willhw09-max/Minecraft-Phone-mod/attestations/89539098) to find the digest for your download. The record covers the six client JARs, the standalone relay ZIP, the Pocket source ZIP and the checksum file. GitHub’s automatically generated source archives and the hosted Pocket Cloud service are separate.
 
-To check your own copy, use a recent [GitHub CLI](https://cli.github.com/). Sign in with `gh auth login` if prompted. These PowerShell commands look up the release commit and check your file against the [Pocket release workflow](.github/workflows/pocket-release.yml).
+To check your own copy, use a recent [GitHub CLI](https://cli.github.com/). Sign in with `gh auth login` if prompted. These PowerShell commands check your file against the [Pocket release workflow](.github/workflows/pocket-release.yml).
 
 ```powershell
 $repo = 'willhw09-max/Minecraft-Phone-mod'
-$commit = gh api "repos/$repo/commits/v1.11.3" --jq .sha
-if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Could not find the release commit' }
+$commit = '30cd6f86837d4496a216b2f883283332e800179a'
 gh attestation verify Pocket-1.11.3-mc26.3-slim.jar --repo $repo --signer-workflow "$repo/.github/workflows/pocket-release.yml" --source-digest $commit --deny-self-hosted-runners
 ```
 

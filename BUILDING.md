@@ -43,7 +43,7 @@ The [standalone relay](RELAY.md) is for older private connections. The current c
 
 ## Reproduce the 1.11.3 downloads
 
-Check out the `v1.11.3` tag in a Git clone. The [release workflow](.github/workflows/pocket-release.yml) runs on Windows with Python 3.11.9 and Temurin 25.0.2+10. Use the same versions for a byte comparison.
+Check out the `v1.11.3` tag in a Git clone. The [release workflow](.github/workflows/pocket-release.yml) runs on Windows with Python 3.11.9 and Temurin 25.0.2+10. Use the same versions for a byte comparison. Start with a fresh Windows checkout using `git -c core.autocrlf=true clone --branch v1.11.3 https://github.com/willhw09-max/Minecraft-Phone-mod.git`. Line endings in the recipe list, app builder and emoji licenses affect the final JAR hashes.
 
 1. Build all three clients as described above. The 26.3 build also creates the standalone relay.
 2. Run `python tools/package_release.py` to prepare the six JARs in an empty `build/release` directory. To use local model blobs, pass `--model-store PATH`. Use `--slim-only` for just the clients without models.

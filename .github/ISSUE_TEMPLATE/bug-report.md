@@ -23,7 +23,7 @@ assignees: ''
 - Pocket version and edition (Slim or Full)
 - Fabric Loader and Fabric API versions
 - Operating system
-- Connection (offline, Cloud, paired phones or a private relay)
+- Connection (offline or Pocket Cloud for 1.11.3, or an older private connection)
 - Other mods involved
 
 ### Relevant error text, if any
