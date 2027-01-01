@@ -11,8 +11,8 @@ parser.add_argument('guest', type=Path)
 def version(path):
     with zipfile.ZipFile(path) as jar:
         mod = json.loads(jar.read('fabric.mod.json'))
-        if mod['id'] != 'pocket' or mod['version'] != '1.11.3':
-            raise ValueError('Expected Pocket 1.11.3')
+        if mod['id'] != 'pocket' or mod['version'] != '1.11.4-allowance.2':
+            raise ValueError('Expected Pocket 1.11.4-allowance.2')
         return mod['depends']['minecraft']
 
 def tool(name):
