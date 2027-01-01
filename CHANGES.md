@@ -1,5 +1,19 @@
 # What changed in Pocket
 
+## Monthly credits
+
+[1.11.4-allowance.2 downloads](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.4-allowance.2)
+
+Open **Settings → Monthly credits** to see how much Pocket Cloud data you have left and when it resets. You can also get there from **Wi-Fi & calling**. The phone warns you at 20% and 5%.
+
+Each account gets **400 free credits** on the first of the month at midnight UTC. That covers 200,000 outgoing packets. A text can take several packets, especially when you first connect. Photos, calls, typing indicators, receipts and phone games all use the same balance. Each phone counts its own outgoing traffic.
+
+At zero, calls end and messages in both directions pause until the reset. You can still open your albums, play offline games and manage your contacts. There's no charge for reaching the limit. If a message was still sending, check with your friend before you try again.
+
+**Using 1.11.3?** The same limit applies, but that version can't show your balance or warn you. Keep your existing `pocket` folder and replace just the Pocket JAR in `mods` with the one for your Minecraft version.
+
+This build also fixes folder buttons for local media and asks before opening external links.
+
 ## 1.11.3 · Minecraft 1.20.1, 1.21.11 and 26.3
 
 [Downloads](README.md#downloads) · [Player guide](GUIDE.md) · [Verify a file](VERIFY.md)

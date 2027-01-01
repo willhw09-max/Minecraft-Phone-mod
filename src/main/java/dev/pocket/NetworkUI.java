@@ -16,7 +16,15 @@ final class NetworkUI implements AutoCloseable {
     void draw(Phone p){
         p.title("Wi-Fi");
         account(p);
-        if(!closed)pairs.draw(p,this);
+        if(!closed&&p.privacy.paused()&&!p.net.online){
+            p.rect(15,165,330,230,21,p.tile);
+            p.mid("Pocket Cloud paused",180,215,-21,p.ink);
+            p.mid("Sign-in is off for this profile.",180,263,15,p.sub);
+            p.button("Privacy & Security",31,310,298,46,BLUE,()->p.open(PrivacyControls.PAGE));
+        }else if(!closed){
+            pairs.draw(p,this);
+            if(p.net.cloudMode)p.row(550,PrivacyControls.PAGE,"",()->p.open(PrivacyControls.PAGE));
+        }
     }
     @Override public void close(){closed=true;exit();}
     private void account(Phone p){

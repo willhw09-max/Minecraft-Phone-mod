@@ -1,4 +1,4 @@
-# Pocket 1.11.3
+# Pocket
 
 Pocket is a phone for Minecraft Java Edition. Send a picture of your build to a friend on another server, give them a call, or play a round of 8 Block Pool together.
 
@@ -7,6 +7,14 @@ Pocket is a phone for Minecraft Java Edition. Send a picture of your build to a 
 ![Pocket’s Home Screen, Contacts, Messages and App Store](docs/images/home.png)
 
 ## Downloads
+
+**[Download the monthly credits preview](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.4-allowance.2)** for Minecraft Java 1.20.1, 1.21.11 or 26.3. Open **Settings → Monthly credits** on your phone to see your balance. [How credits work](CHANGES.md#monthly-credits)
+
+Pocket Cloud gives each account 400 free credits per month. If you run out, calls and messages pause until the first of the next month at midnight UTC. Offline apps keep working.
+
+### Signed downloads for 1.11.3
+
+This older version uses the same allowance but doesn't show your balance or low-credit warnings.
 
 **Slim** has the phone, all 31 games and the offline guide. Pick **Full** if you want both local models for [Pocket Assistant](ASSISTANT.md). Model chat also needs Ollama.
 
@@ -18,7 +26,7 @@ Pocket is a phone for Minecraft Java Edition. Send a picture of your build to a 
 
 [Release notes](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/tag/v1.11.3) · [SHA-256 checksums](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/SHA256SUMS.txt) · [Signed build record](https://github.com/willhw09-max/Minecraft-Phone-mod/attestations/89539098) · [How to verify a file](VERIFY.md) · [Source ZIP](https://github.com/willhw09-max/Minecraft-Phone-mod/releases/download/v1.11.3/Pocket-1.11.3-source.zip)
 
-## What’s new
+## Using the phone
 
 **Give a number a name.** Open **Contacts**, pick a friend and tap **Edit**. The name you save appears in your chats, calls and notifications. Only you see it. [See the contact editor](docs/images/contacts-edit.png)
 

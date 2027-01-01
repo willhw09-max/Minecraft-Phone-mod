@@ -8,7 +8,7 @@ port=root/'port120'
 jre=str(d/'runtime17/bin/java.exe') if (d/'runtime17/bin/java.exe').exists() else tool('java')
 build=root/'build'
 build.mkdir(exist_ok=True)
-output=build/'Pocket-1.11.3-mc1.20.1.jar'
+output=build/'Pocket-1.11.4-allowance.2-mc1.20.1.jar'
 def cp(*entries):return os.pathsep.join(map(str,entries))
 def javac(dest,libs,sources):
     sources=list(map(Path,sources))
@@ -49,7 +49,7 @@ def assemble(tmp):
         path=classes/name
         data=json.loads(path.read_text('utf8'))
         if name=='fabric.mod.json':
-            data.update(version='1.11.3',depends={'minecraft':'1.20.1','fabricloader':'>=0.20.1','fabric-api':'>=0.92.2','java':'>=17'})
+            data.update(version='1.11.4-allowance.2',depends={'minecraft':'1.20.1','fabricloader':'>=0.20.1','fabric-api':'>=0.92.2','java':'>=17'})
         else:data['compatibilityLevel']='JAVA_17'
         path.write_text(json.dumps(data,indent=2)+'\n','utf8')
     with zipfile.ZipFile(tmp/'named.jar','w',zipfile.ZIP_DEFLATED) as z:

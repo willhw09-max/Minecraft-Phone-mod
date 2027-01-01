@@ -40,7 +40,7 @@ final class DiscordLinkScreen {
         CompletableFuture.runAsync(()->{try{x.client.cancel(x.attempt);}catch(Exception ignored){}});
     }
     private boolean ready(Phone p){
-        return p.focused&&p.page.equals("Wi-Fi")&&!p.net.online&&!p.net.cloudMode&&p.net.status.equals("Offline")
+        return p.focused&&p.page.equals("Wi-Fi")&&!p.privacy.paused()&&!p.net.online&&!p.net.cloudMode&&p.net.status.equals("Offline")
             &&!p.net.incoming&&!p.alarm&&!p.shell.guarded(p)&&!p.links.visible()
             &&p.networkUI.available()&&job==null;
     }
@@ -195,9 +195,15 @@ final class DiscordLinkScreen {
         p.rect(15,165,330,374,21,p.tile);
         p.mid("POCKET CLOUD",180,197,-12,p.accent);
         boolean online=p.net.online;
-        p.mid(online?"You’re connected":"Discord verified",180,250,-22,p.ink);
-        p.mid(online?Phone.formatNumber(p.net.number):"Pocket Cloud",180,307,-24,online?TEAL:p.ink);
-        p.mid(online?"Your Pocket number":p.fit(p.net.status,298,14),180,352,14,p.sub);
+        p.mid(online?"You’re connected":"Discord verified",180,online?232:250,-22,p.ink);
+        p.mid(online?Phone.formatNumber(p.net.number):"Pocket Cloud",180,online?271:307,-24,online?TEAL:p.ink);
+        p.mid(online?"Your Pocket number":p.fit(p.net.status,298,14),180,online?301:352,14,p.sub);
+        if(online){
+            p.rect(31,329,298,48,12,p.paper);
+            p.text(AllowanceUI.PAGE,43,353,-15,p.ink);
+            p.right(AllowanceUI.summary(p)+"  ›",316,353,14,p.accent);
+            p.hit(31,329,298,48,()->p.open(AllowanceUI.PAGE));
+        }
         if(online)p.button("Contacts",31,399,298,44,INDIGO,()->p.open("Contacts"));
         p.button("Disconnect",31,458,298,44,GRAY,()->{p.net.disconnect();back.run();});
     }

@@ -35,7 +35,7 @@ public final class SettingsUITest {
             clear(p);check(p.limit>0,"clear restores full Settings");
             filter(p,"dark");tap(p,90,176,"Settings");check(!p.album.yes("dark"),"filtered switch");
             clear(p);
-            draw(p);p.scroll(-10);draw(p);tap(p,90,824-p.scroll,"Lock");
+            draw(p);p.scroll(-10);draw(p);tap(p,90,912-p.scroll,"Lock");
         }
         try(Phone p=new Phone(dir,"Alex")){
             check(p.album.yes("right")&&p.album.yes("quiet")&&!p.album.yes("dark"),"settings persist");

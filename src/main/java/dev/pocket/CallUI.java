@@ -142,7 +142,7 @@ final class CallUI {
         }
         p.g.setClip(clip);
         if(add){
-            p.mid("Anyone who joins receives live call audio and video.",180,539,12,0xb8b8c1);
+            p.mid("Mic and camera stop when people join or leave.",180,539,12,0xb8b8c1);
             if(s.selected.isEmpty()||s.selected.size()>slots){
                 p.rect(18,560,324,46,23,0x303036);
                 p.mid(s.selected.isEmpty()?"Add":"Fewer spaces available",180,583,-16,0x92929c);
@@ -291,6 +291,8 @@ final class CallUI {
     static void draw(Phone p){
         p.syncCallCamera();
         Comms c=p.net;
+        // Bind controls before painting names. A roster change during the paint invalidates them.
+        var scope=c.captureScope();
         State s=states.computeIfAbsent(p,k->new State(c.callId));
         if(!s.id.equals(c.callId)||!c.active){
             s.id=c.callId;s.compact=false;s.swapPreview=false;s.pin="";s.open(p,Sheet.NONE);
@@ -355,32 +357,35 @@ final class CallUI {
         }
         if(c.active){
             boolean video=c.video;
-            String room=c.callId;
             boolean wasMic=c.mic,wasCamera=c.camera,wasSelfie=p.callSelfie,wasSpeaker=c.speaker;
             long session=c.captureSession();
             if(video)p.tint(9,426,342,88,24,0x10141a,184);
 
             action(p,video?46:80,461,wasMic?"mic":"muted",wasMic?"Mute":"Unmute",!wasMic,()->{
-                synchronized(c){if(c.active&&room.equals(c.callId)&&c.mic==wasMic)c.mic(!wasMic);}
+                synchronized(c){
+                    if(!c.currentCapture(scope)||c.mic!=wasMic||!p.page.equals("Call"))return;
+                    if(!wasMic&&(p.shell.guarded(p)||p.recorder.withMic()||p.tools.recording()||c.notePending()))return;
+                    c.mic(!wasMic);
+                }
             });
             action(p,video?113:180,461,"speaker","Speaker",wasSpeaker,()->{
-                synchronized(c){if(c.active&&room.equals(c.callId)&&c.speaker==wasSpeaker)c.speaker(!wasSpeaker);}
+                synchronized(c){if(c.currentCapture(scope)&&c.speaker==wasSpeaker)c.speaker(!wasSpeaker);}
             });
             if(video){
                 action(p,180,461,wasCamera?"video":"off",wasCamera?"Stop":"Camera",wasCamera,()->{
                     synchronized(c){
-                        if(c.active&&room.equals(c.callId)&&c.camera==wasCamera&&session==c.captureSession())p.toggleCallCamera();
+                        if(c.currentCapture(scope)&&c.camera==wasCamera&&session==c.captureSession())p.toggleCallCamera();
                     }
                 });
                 if(p.webcamCall.isEmpty()){
                     action(p,247,461,"flip","Flip",wasSelfie,()->{
                         synchronized(c){
-                            if(c.active&&room.equals(c.callId)&&c.camera==wasCamera&&session==c.captureSession()&&
+                            if(c.currentCapture(scope)&&c.camera==wasCamera&&session==c.captureSession()&&
                                     p.callSelfie==wasSelfie&&p.webcamCall.isEmpty())p.flipCallCamera();
                         }
                     });
                     if(!c.cloudMode&&Webcam.available()){p.tint(266,34,83,32,16,BLACK,121);p.mid("Webcam",307,50,-13,WHITE);
-                    p.hit(263,30,90,42,p::openCallWebcam);}
+                    p.hit(263,30,90,42,()->{synchronized(c){if(c.currentCapture(scope))p.openCallWebcam();}});}
                 }else p.mid(own==null?"Starting":"Webcam",246,461,-13,own==null?WHITE:GREEN);
             }
             action(p,video?314:280,461,"message","Message",false,()->{if(count==1)p.thread(first);else p.open("Messages");});

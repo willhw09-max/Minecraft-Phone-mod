@@ -255,13 +255,14 @@ final class PhoneShell {
     private void controls(Phone p){
         p.rect(0,0,360,640,0,0x141c32);
         p.text("Control Center",22,70,-27,WHITE);p.right("Done",335,70,-15,0x93cfff);p.hit(270,42,82,54,p::back);
-        tile(p,17,106,"Wi-Fi",p.net.online?"Connected":"Set up",0x2469cc,()->p.open("Wi-Fi"));
+        tile(p,17,106,"Wi-Fi",p.net.online?"Connected":p.privacy.paused()?"Paused":"Set up",0x2469cc,()->p.open("Wi-Fi"));
         tile(p,184,106,"Focus",p.quiet()?"Quiet":"Off",0x675cc2,()->p.album.set("quiet",!p.quiet()));
         tile(p,17,226,"Volume",p.volume*25+"%",0x176b6f,()->{p.volume=(p.volume+1)%5;p.album.set("volume",p.volume);p.ping(1);});
         tile(p,184,226,"Appearance",p.dark?"Dark":"Light",0x4b597c,()->p.album.set("dark",!p.dark));
         tile(p,17,346,"Battery",p.album.yes("power.low")?"Low power":"Balanced",0x32734f,()->p.album.set("power.low",!p.album.yes("power.low")));
         tile(p,184,346,"Camera","Open",0x984a65,()->p.open("Camera"));
-        p.button("Lock phone",18,483,324,45,0x333d5a,p::lock);
+        p.button("Lock phone",18,483,157,45,0x333d5a,p::lock);
+        p.button("Security",184,483,158,45,0x333d5a,()->p.open(PrivacyControls.PAGE));
         p.button("Notifications",18,540,324,45,0x333d5a,()->p.open("Notification Center"));
     }
     private static void tile(Phone p,int x,int y,String label,String value,int color,Runnable action){

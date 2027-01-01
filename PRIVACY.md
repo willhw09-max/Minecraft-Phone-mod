@@ -1,6 +1,6 @@
 # Pocket privacy
 
-**Pocket 1.11.3 · Minecraft Java Edition**
+**Pocket Cloud · Minecraft Java Edition**
 
 You can use the phone offline. This page explains what stays on your computer, what Pocket Cloud and websites receive, and how to ask for a change.
 
@@ -15,6 +15,10 @@ Pocket uses an identifier derived from your Discord ID to find your number when 
 The relay runs on Cloudflare. Cloudflare processes network addresses. Pocket uses a rotating identifier based on part of the address to limit abuse. The relay can see which phones communicate, when they connect and how much data passes between them.
 
 Since Pocket 1.11.0, verified phones have encrypted Cloud messages, photos and calls before they pass through the relay. Compare all eight groups of your safety code with the other person through a separate trusted channel. Older beta.11 Cloud clients allowed the relay to read and hear content. A recipient can still copy or record what you send. Linking doesn’t send your phone conversations to Discord.
+
+### Monthly credits
+
+The relay keeps a monthly packet count for your account. It stores the account identifier, month and total in one record. When you send data in a new month, the new count replaces the old one. Reconnecting or restoring your number keeps the same balance. Counting packets does not require reading message contents.
 
 ## Disconnecting, switching devices and deletion
 

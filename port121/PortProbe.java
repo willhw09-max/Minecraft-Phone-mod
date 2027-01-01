@@ -12,7 +12,7 @@ public final class PortProbe {
         for(String id:List.of("minecraft","fabricloader","fabric-api","pocket")){
             var v=fabric.getModContainer(id).orElseThrow().getMetadata().getVersion().getFriendlyString();
             System.out.println("PROBE "+id+" "+v);
-            if(id.equals("pocket")&&!v.equals("1.11.3"))throw new AssertionError(v);
+            if(id.equals("pocket")&&!v.equals("1.11.4-allowance.2"))throw new AssertionError(v);
             if(id.equals("minecraft")&&!v.equals("1.21.11"))throw new AssertionError(v);
         }
         for(String mapping:args){

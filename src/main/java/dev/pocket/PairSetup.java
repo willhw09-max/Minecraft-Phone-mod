@@ -10,7 +10,7 @@ final class PairSetup {
     private boolean offered;
     DiscordLinkScreen discordLogin=new DiscordLinkScreen(java.net.URI.create("https://pocket-relay.worcesterwill1-3a3.workers.dev"));
     private static boolean ready(Phone p){
-        return p.page.equals("Wi-Fi")&&p.focused&&!p.net.incoming&&!p.alarm&&!p.shell.guarded(p)
+        return p.page.equals("Wi-Fi")&&p.focused&&!p.privacy.paused()&&!p.net.incoming&&!p.alarm&&!p.shell.guarded(p)
             &&!p.net.cloudMode&&!p.net.online&&p.net.status.equals("Offline");
     }
     private void reset(){

@@ -327,17 +327,6 @@ final class MusicUI implements AutoCloseable {
             if(s.player!=null)try{s.player.volume(volume);}catch(RuntimeException ex){fail(s,"Local audio volume could not be adjusted.");}
         }
     }
-    void openFolder(){
-        worker.execute(()->{
-            try{
-                ensureFolder();
-                if(!Desktop.isDesktopSupported()||!Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
-                    throw new IOException("Desktop unavailable.");
-                Desktop.getDesktop().open(folder.toFile());
-            }catch(IOException|RuntimeException ex){catalogStatus="Open the pocket/music folder in your game directory.";}
-        });
-    }
-
     private static String time(double seconds){
         long t=(long)Math.max(0,seconds);return "%d:%02d".formatted(t/60,t%60);
     }
@@ -361,14 +350,14 @@ final class MusicUI implements AutoCloseable {
             p.limit=p.scroll=0;
             AppPanel.empty(p,"Music",211,scanning?"Looking for songs…":"Your music library",
                 "Add songs to the pocket/music folder,","then tap Refresh to see them here.");
-            p.button("Open folder",54,365,252,45,0xcd3052,this::openFolder);
+            p.button("Open folder",54,365,252,45,0xcd3052,()->p.folders.request(PocketFolders.Folder.MUSIC));
             AppPanel.action(p,"Refresh",54,421,252,tint,this::refresh);
             p.mid("WAV, AIFF and AU files up to 96 MiB.",180,511,14,p.sub);
             p.mid("MP3 playback depends on your device.",180,535,14,p.sub);
             if(!scanning&&!message.isEmpty())p.mid(p.fit(message,328,13),180,582,13,p.sub);
             return;
         }
-        AppPanel.link(p,"Open folder",339,90,tint,this::openFolder);
+        AppPanel.link(p,"Open folder",339,90,tint,()->p.folders.request(PocketFolders.Folder.MUSIC));
         boolean loaded=a.path()!=null;
         int top=loaded?384:231;
         if(loaded){

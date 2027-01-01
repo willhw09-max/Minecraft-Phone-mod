@@ -9,7 +9,7 @@ final class Everyday {
         boolean live=p.net.online,cloud=p.net.cloudMode;
         String key=blocked?"Contacts":app;
         p.icon(key,180,201,74);
-        String title=blocked?"No blocked contacts":switch(app){
+        String title=blocked?(live?"No blocked contacts":"Blocked contacts"):switch(app){
             case "Phone"->"No recent calls";
             case "Messages"->"No conversations";
             case "FaceTime"->"No video calls";

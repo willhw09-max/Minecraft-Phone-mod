@@ -42,7 +42,9 @@ public final class BrowserLinksTest {
             p.links.desktop=u->{throw new java.awt.HeadlessException();};
             paint(p);
             if(args.length>0&&args[0].equals("--preview"))ImageIO.write(p.render(),"png",Path.of("build","links-setup.png").toFile());
-            tap(p,100,165);settle(p);paint(p);
+            tap(p,100,165);
+            check(p.links.visible()&&worker.get()==null,"setup asks first");
+            tap(p,250,415);settle(p);paint(p);
             check(worker.get()!=null&&worker.get()!=ui,"browser request off game thread");
             check(target.get().equals(BrowserLinks.OLLAMA)&&p.links.status().contains("Couldn't open"),"failed handoff visible");
             check(clip.get().equals("original"),"no automatic clipboard changes");
@@ -61,7 +63,7 @@ public final class BrowserLinksTest {
             p.copy=clip::set;
             CountDownLatch got=new CountDownLatch(1),release=new CountDownLatch(1),finished=new CountDownLatch(1);
             p.links.system=u->{got.countDown();boolean ok=release.await(3,TimeUnit.SECONDS);finished.countDown();return ok;};
-            tap(p,110,490);check(got.await(2,TimeUnit.SECONDS),"launch under way");
+            tap(p,110,490);tap(p,250,415);check(got.await(2,TimeUnit.SECONDS),"launch under way");
             p.openWeb.accept(url);tap(p,254,417);tap(p,105,413);
             check(clip.get().equals(BrowserLinks.HELP.toString())&&attempts.get()==3,"duplicate blocked, copy remains usable");
             p.home();release.countDown();
@@ -69,7 +71,7 @@ public final class BrowserLinksTest {
             p.open("Google");p.inputs.put("google.query","test & links");tap(p,183,538);
             check(clip.get().equals(GoogleView.searchUrl("test & links").toASCIIString())&&!p.google.remember(p),"copy without changing dedicated Google settings");
             p.home();p.open("YouTube");p.inputs.put("youtube.query","phone & mod");
-            p.links.system=p.links.edge=success;tap(p,245,606);settle(p);
+            p.links.system=p.links.edge=success;tap(p,245,606);tap(p,250,415);settle(p);
             check(target.get().equals(YouTubeUI.searchUrl("phone & mod"))&&p.links.visible(),"YouTube route");
             p.shell.hide(p);check(!p.links.visible(),"hide clears link");
         }

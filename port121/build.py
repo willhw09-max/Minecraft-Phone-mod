@@ -5,9 +5,10 @@ from pathlib import Path
 from deps import root, d, tool, remap
 
 port=root/'port121'
+jre=os.environ.get('POCKET_TEST_JRE',tool('java'))
 build=Path(os.environ.get('POCKET_PORT121_OUTPUT',root/'build')).resolve()
 build.mkdir(exist_ok=True)
-output=build/'Pocket-1.11.3-mc1.21.11.jar'
+output=build/'Pocket-1.11.4-allowance.2-mc1.21.11.jar'
 @contextmanager
 def workspace():
     # Java can create fixture names beyond MAX_PATH before a non-long-path-aware
@@ -46,7 +47,7 @@ def assemble(tmp):
         path=classes/name
         data=json.loads(path.read_text('utf8'))
         if name=='fabric.mod.json':
-            data.update(version='1.11.3',depends={'minecraft':'1.21.11','fabricloader':'>=0.20.1','fabric-api':'>=0.141.7','java':'>=21'})
+            data.update(version='1.11.4-allowance.2',depends={'minecraft':'1.21.11','fabricloader':'>=0.20.1','fabric-api':'>=0.141.7','java':'>=21'})
         else:data['compatibilityLevel']='JAVA_21'
         path.write_text(json.dumps(data,indent=2)+'\n','utf8')
     with zipfile.ZipFile(tmp/'named.jar','w',zipfile.ZIP_DEFLATED) as z:
@@ -75,7 +76,7 @@ def tests(tmp):
             hosts=tmp/'loopback.hosts'
             hosts.write_text('127.0.0.1 relay.pocket.test localhost\n',encoding='ascii')
             props.append('-Djdk.net.hosts.file='+str(hosts.resolve()))
-        result=subprocess.run([tool('java'),*props,'-cp',runtime,'dev.pocket.'+name,*extra],cwd=tmp,timeout=110)
+        result=subprocess.run([jre,*props,'-cp',runtime,'dev.pocket.'+name,*extra],cwd=tmp,timeout=110)
         if result.returncode:failures.append(name)
     if failures:raise RuntimeError('Failed tests '+', '.join(failures))
     print(len(SUITES),'production tests passed',flush=True)
@@ -96,7 +97,7 @@ def probe(tmp,jar):
     libs=cp(out,d/'mixin.jar',d/'asm/*',d/'loader.jar',d/'intermediary.jar',d/'lib/*',d/'vanilla.jar')
     game=tmp/'game'
     for name in ('tmp','home','assets'):(game/name).mkdir(parents=True)
-    result=subprocess.run([tool('java'),'-Xmx1400m','-Djava.awt.headless=true','-Dfabric.noGui=true',
+    result=subprocess.run([jre,'-Xmx1400m','-Djava.awt.headless=true','-Dfabric.noGui=true',
         '-Duser.home='+str(game/'home'),'-Djava.io.tmpdir='+str(game/'tmp'),'-Dfabric.addMods='+cp(d/'api.jar',jar),
         '-cp',libs,'PortProbe',*args],cwd=game,timeout=90,env={**os.environ,'ALSOFT_DRIVERS':'null'},
         stdout=subprocess.PIPE,stderr=subprocess.STDOUT)

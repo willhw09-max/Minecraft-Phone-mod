@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "pocket",
-  "version": "1.11.3",
-  "name": "Pocket",
+  "version": "1.11.4-allowance.2",
+  "name": "Pocket (Allowance Preview)",
   "description": "Give friends a name on your phone, send messages and take calls while playing. Customize controls in Keybinds.",
   "environment": "client",
   "entrypoints": {

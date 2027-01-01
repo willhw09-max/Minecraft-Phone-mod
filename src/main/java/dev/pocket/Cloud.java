@@ -14,10 +14,21 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     static final URI URL=URI.create("wss://pocket-relay.worcesterwill1-3a3.workers.dev/v3");
     private final String local;
     private final boolean alias;
-    private String self="";
-    Cloud(String name){
+    private String self="",expected="";
+    private final long usageAccount,usageConnection;
+    private TokenBalance usage;
+    private long usageDeadline;
+    Cloud(String name){this(name,0,0);}
+    Cloud(String name,long account,long connection){
         if(!Wire.name(name))throw new IllegalArgumentException();
+        usageAccount=account;usageConnection=connection;
         local=name;conversation=new PrivateConversation(name,this::event,this::encrypt,committed::addLast);alias=local.matches("P[1-9][0-9]{6}");
+    }
+    synchronized void hideBalance(){usageDeadline=System.nanoTime();}
+    synchronized TokenBalance tokenBalance(String number,long account,long connection){
+        if(closed||usage==null||account!=usageAccount||connection!=usageConnection||
+                !self.equals("P"+number)||!expected.equals(self)||System.nanoTime()-usageDeadline>=0)return null;
+        return usage;
     }
     private String incoming(String id){
         if(id.isEmpty())return "";
@@ -37,7 +48,12 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     private final BlockingQueue<Object> outbound=new ArrayBlockingQueue<>(128);
     private final StringBuilder buffer=new StringBuilder();
     private final ByteBuffer binary=ByteBuffer.allocate(106520);
-    private final Set<String> approvedContacts=new HashSet<>();
+    private static final int MAX_CONTACTS=64, MAX_REQUESTS=24, MAX_ROSTER_BLOCKS=128;
+    private int rosterBlocks;
+    private final Set<String> approvedContacts=new HashSet<>(),blocked=new HashSet<>();
+    private final Set<String> requests=new HashSet<>(),accepting=new HashSet<>();
+    private final ArrayDeque<String> restoredBlocks=new ArrayDeque<>();
+    private CloudBlocks localBlocks;
     private final Map<String,Tunnel> peers=new HashMap<>();
     private final PrivateConversation conversation;
     private Path identityFolder;
@@ -54,14 +70,31 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
         identityFolder=root.resolve("private-"+Wire.key("pocket/peer-cert/v1/"+token));
         Files.createDirectories(identityFolder);
         if(Files.isSymbolicLink(root)||Files.isSymbolicLink(identityFolder))throw new IOException("Unsafe identity folder");
+        restoreBlocks();
         identity=PairIdentity.load(identityFolder,"127.0.0.1");
+    }
+    private void restoreBlocks()throws IOException{
+        localBlocks=new CloudBlocks(identityFolder);
+        blocked.addAll(localBlocks.saved());
+        restoredBlocks.addAll(blocked);
+    }
+    private void decideBlock(String n,boolean block)throws IOException{
+        // The local decision takes effect even if the relay drops the confirmation.
+        if(localBlocks==null)localBlocks=new CloudBlocks(identityFolder);
+        localBlocks.change(n,block);
+        if(block){
+            blocked.add(n);
+            revoke(n);
+            event(new P("REMOVE",incoming(n),""));
+        }else blocked.remove(n);
+        event(new P("BLOCK",incoming(n),block?"1":"0"));
     }
     private record Verify(Tunnel owner,String code){}
     private record PeerEvent(Tunnel owner,P packet){}
     private Tunnel reading;
     private record Flight(Tunnel owner,ByteBuffer data,boolean video){}
     private final class Tunnel {
-        final String number,session,code;
+        final String number,session,code,pin;
         final PeerTls stream;
         final Path trust;
         final Object binding=new Object();
@@ -69,7 +102,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
         volatile boolean retired;
         Tunnel(String number,String material)throws Exception{
             this.number=number;session=material.substring(64);
-            String pin=material.substring(0,64);
+            pin=material.substring(0,64);
             boolean client=self.compareTo(number)<0;
             String mine=self+"/"+identity.pin(),theirs=number+"/"+pin;
             code=Wire.key("pocket/safety/tls1/"+(client?mine+"/"+theirs:theirs+"/"+mine)).substring(0,32);
@@ -186,6 +219,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
         }
     }
     private void revoke(String number)throws IOException{
+        requests.remove(number);accepting.remove(number);
         approvedContacts.remove(number);away(number);
         conversation.forgetReceipts(incoming(number));
         // Retain history and the number. Re-adding a removed contact requires a fresh comparison.
@@ -315,8 +349,10 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     }
     void connect(DiscordLink.Verified verified)throws Exception{
         final String token=verified.device;
-        if(identity==null||!token.matches("[0-9a-f]{64}")||!verified.session.matches("[0-9a-f]{64}"))
+        if(identity==null||!token.matches("[0-9a-f]{64}")||!verified.session.matches("[0-9a-f]{64}")||
+                !verified.number.matches("[1-9][0-9]{6}")||blocked.contains("P"+verified.number))
             throw new LinkFailure(403);
+        expected="P"+verified.number;
         HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER).build();
         URI challenge=URI.create("https://"+URL.getRawAuthority()+URL.getRawPath()+"/challenge");
@@ -335,6 +371,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
         socket=http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(12))
               .header("X-Pocket-Auth","discord-v1").header("X-Pocket-Session",verified.session)
               .header("X-Pocket-Privacy","tls1").header("X-Pocket-Pin",identity.pin())
+              .header("X-Pocket-Usage","tokens1")
               .header("Authorization","Bearer "+token)
               .header("X-Pocket-Challenge",nonce).buildAsync(URL,this).get(15,TimeUnit.SECONDS);
         if(closed){socket.abort();throw new IOException();}
@@ -388,20 +425,43 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
         if(op.equals("HOLD"))return true;
         if(Set.of("REQUEST_NUMBER","ACCEPT","BLOCK","DECLINE").contains(op)){
             if(op.equals("REQUEST_NUMBER")){
-                if(!n.isEmpty()||!d.matches("[1-9][0-9]{6}"))return false;
-            }else if(!n.matches("P[1-9][0-9]{6}")||!(op.equals("BLOCK")?d.matches("[01]"):d.isEmpty()))return false;
-            if(op.equals("BLOCK")&&d.equals("1")){
-                try{revoke(n);}catch(IOException e){close();return false;}
+                if(!n.isEmpty()||!d.matches("[1-9][0-9]{6}")||self.equals("P"+d)||blocked.contains("P"+d))return false;
+            }else if(!n.matches("P[1-9][0-9]{6}")||self.equals(n)||!(op.equals("BLOCK")?d.matches("[01]"):d.isEmpty()))return false;
+            if(op.equals("BLOCK")){
+                boolean block=d.equals("1");
+                if(block?(!approvedContacts.contains(n)&&!requests.contains(n)):!blocked.contains(n))return false;
+                try{decideBlock(n,block);}catch(IOException e){close();return false;}
+            }else if(!n.isEmpty()&&(!requests.contains(n)||blocked.contains(n)))return false;
+            boolean queued=!closed&&outbound.offer(op+"\t"+n+"\t"+d+"\t\t");
+            if(queued){
+                if(op.equals("ACCEPT"))accepting.add(n);
+                if(op.equals("DECLINE"))accepting.remove(n);
             }
-            return outbound.offer(op+"\t"+n+"\t"+d+"\t\t");
+            return queued;
         }
         if(op.equals("FRAME")&&frameWaiting())return true;
         if((op.equals("VOICE")||op.equals("DROP"))&&outbound.size()>=64)return false;
         boolean ok=conversation.send(p);
         pcmRoom=conversation.activeRoom();return ok;
     }
+    // Independent inbound budgets. Allow a complete roster on connection, plus
+    // roughly two seconds of relay traffic in one second to tolerate jitter.
+    static final class Ingress {
+        private long start=System.nanoTime();
+        private int controls,frames,bytes,parts;
+        boolean admit(boolean text,int length,boolean complete,long now){
+            if(now-start>=1_000_000_000L){start=now;controls=frames=bytes=parts=0;}
+            if(++parts>16_384)return false;
+            if(text)return !complete||++controls<=512;
+            if(length<0||length>12*1024*1024-bytes)return false;
+            bytes+=length;
+            return !complete||++frames<=1536;
+        }
+    }
+    private final Ingress ingress=new Ingress();
     public CompletionStage<?> onBinary(WebSocket ws,ByteBuffer part,boolean last){
-        if(part.remaining()>binary.remaining()){close();return null;}
+        if(closed)return null;
+        if(part.remaining()>binary.remaining()||!ingress.admit(false,part.remaining(),last,System.nanoTime())){close();return null;}
         binary.put(part);
         if(last){
             if(binary.position()<=24||!inbound.offer(Arrays.copyOf(binary.array(),binary.position()))){close();return null;}
@@ -410,9 +470,10 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
         ws.request(1);return null;
     }
     public CompletionStage<?> onText(WebSocket ws,CharSequence part,boolean last){
-        if(buffer.length()+part.length()>512){close();return null;}
+        if(closed)return null;
+        if(part.length()>512-buffer.length()||!ingress.admit(true,part.length(),last,System.nanoTime())){close();return null;}
         buffer.append(part);
-        if(last){lastInbound=System.nanoTime();if(!inbound.offer(buffer.toString()))close();buffer.setLength(0);}
+        if(last){lastInbound=System.nanoTime();if(!inbound.offer(buffer.toString())){close();return null;}buffer.setLength(0);}
         ws.request(1);return null;
     }
     public CompletionStage<?> onClose(WebSocket ws,int code,String reason){sessionEnded=code==4004;restricted=code==4003;replaced=code==4001||code==1000&&reason.equals("Reconnected");close();return null;}
@@ -426,27 +487,46 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
         pcmRoom=conversation.activeRoom();
     }
     private P directory(String line)throws Exception{
+        if(line.length()>512)throw new IOException("Invalid control");
         String[] f=line.split("\t",-1);
-        if(f.length!=6||!f[3].isEmpty()||!f[4].matches("[0-9]{1,19}")||!f[5].isEmpty())throw new IOException("Invalid control");
+        if(f.length!=6||!f[3].isEmpty()||!f[4].matches("[0-9]{1,18}")||!f[5].isEmpty())throw new IOException("Invalid control");
         String op=f[0],n=f[1],d=URLDecoder.decode(f[2],StandardCharsets.UTF_8);
         if(op.equals("FEATURES")&&n.isEmpty()&&d.equals("tls1")&&!tlsOnly&&self.isEmpty()){
             tlsOnly=true;return new P("FEATURES","","ack1");
         }
         if(!tlsOnly)throw new IOException("Private transport required");
-        if(!n.isEmpty()&&!n.matches("P[1-9][0-9]{6}"))throw new IOException("Invalid number");
+        if(!n.isEmpty()&&(!n.matches("P[1-9][0-9]{6}")||n.equals(self)||n.equals(expected)))throw new IOException("Invalid number");
+        if(self.isEmpty()&&!Set.of("READY","CONTACT","REQUEST","BLOCK").contains(op))throw new IOException("Unexpected directory state");
         switch(op){
             case "READY" -> {
-                if(!n.isEmpty()||!d.matches("[1-9][0-9]{6}")||!self.isEmpty()||approvedContacts.contains("P"+d))throw new IOException();
+                if(!n.isEmpty()||!d.matches("[1-9][0-9]{6}")||!self.isEmpty()||approvedContacts.contains("P"+d)||
+                        requests.contains("P"+d)||blocked.contains("P"+d)||!expected.isEmpty()&&!expected.equals("P"+d))throw new IOException();
                 self="P"+d;
             }
+            case "USAGE" -> {
+                // Consume only on this authenticated directory path, never from a peer or private relay.
+                if(!n.isEmpty()||!self.equals(expected))throw new IOException("Unexpected usage");
+                long serverMillis=Long.parseLong(f[4]);
+                TokenBalance next=TokenBalance.parse(d,serverMillis,usage);
+                usageDeadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(next.freshnessMillis(serverMillis));
+                usage=next;
+                return null;
+            }
             case "CONTACT" -> {
-                if(!n.equals("P"+d)||n.isEmpty()||n.equals(self))throw new IOException();
+                if(!n.equals("P"+d)||n.isEmpty())throw new IOException();
+                if(blocked.contains(n)||approvedContacts.contains(n))return null;
+                if(requests.contains(n)&&!accepting.remove(n))return null;
+                if(approvedContacts.size()>=MAX_CONTACTS)throw new IOException("Contact limit");
+                requests.remove(n);
                 approvedContacts.add(n);
             }
             case "PRESENT" -> {if(n.isEmpty()||!d.equals("0,0"))throw new IOException();return null;}
             case "PONG" -> {if(!n.isEmpty()||!d.isEmpty())throw new IOException();return null;}
             case "PEER" -> {
-                if(self.isEmpty()||self.equals(n)||!approvedContacts.contains(n)||!d.matches("[0-9a-f]{80}"))return null;
+                if(n.isEmpty()||!d.matches("[0-9a-f]{80}"))throw new IOException("Invalid peer");
+                if(blocked.contains(n)||!approvedContacts.contains(n))return null;
+                Tunnel prior=peers.get(n);
+                if(prior!=null&&d.equals(prior.pin+prior.session))return null;
                 away(n);
                 try{
                     Tunnel t=new Tunnel(n,d);peers.put(n,t);
@@ -456,15 +536,34 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
                 }catch(Exception e){failed(n);}
                 return null;
             }
-            case "REMOVE","BLOCK" -> {
-                if(n.isEmpty()||n.equals(self)||(op.equals("BLOCK")?!d.matches("[01]"):!d.isEmpty()))throw new IOException();
+            case "REMOVE" -> {
+                if(n.isEmpty()||!d.isEmpty())throw new IOException();
+                if(!approvedContacts.contains(n)&&!requests.contains(n))return null;
                 revoke(n);
             }
+            case "BLOCK" -> {
+                if(n.isEmpty()||!d.matches("[01]"))throw new IOException();
+                // v3 sends the saved block list before READY. Later BLOCK records
+                // only echo this socket's own actions and may already be obsolete.
+                if(!self.isEmpty()||d.equals("0")||blocked.contains(n))return null;
+                if(++rosterBlocks>MAX_ROSTER_BLOCKS)throw new IOException("Block limit");
+                blocked.add(n);
+                if(approvedContacts.contains(n)||requests.contains(n)){
+                    revoke(n);
+                    event(new P("REMOVE",incoming(n),""));
+                }
+            }
             case "AWAY" -> {if(n.isEmpty()||!d.isEmpty())throw new IOException();away(n);return null;}
-            case "REQUEST" -> {if(n.isEmpty()||n.equals(self)||!d.isEmpty())throw new IOException();}
+            case "REQUEST" -> {
+                if(n.isEmpty()||!d.isEmpty())throw new IOException();
+                if(blocked.contains(n)||requests.contains(n)||approvedContacts.contains(n))return null;
+                if(requests.size()>=MAX_REQUESTS)throw new IOException("Request limit");
+                requests.add(n);
+            }
             // Relay notices are protocol constants. A relay cannot supply arbitrary chat or prompts.
             case "ERR" -> {
-                if(!Set.of("Unavailable","Daily request limit reached","Contact list full").contains(d))throw new IOException();
+                if(!Set.of("Unavailable","Daily request limit reached","Contact list full").contains(d)||
+                   !n.isEmpty()&&!d.equals("Unavailable"))throw new IOException();
             }
             case "INFO" -> {if(!n.isEmpty()||!d.equals("Submitted. Delivery not confirmed."))throw new IOException();}
             default -> throw new IOException("Unexpected plaintext operation");
@@ -473,6 +572,7 @@ final class Cloud implements WebSocket.Listener, AutoCloseable {
     }
     P read()throws Exception{
         while(!closed){
+            if(!restoredBlocks.isEmpty())return new P("BLOCK",incoming(restoredBlocks.removeFirst()),"1");
             if(!committed.isEmpty())return committed.removeFirst();
             Object entry=inbound.poll(500,TimeUnit.MILLISECONDS);
             synchronized(this){

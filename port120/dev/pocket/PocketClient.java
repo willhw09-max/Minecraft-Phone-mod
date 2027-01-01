@@ -95,20 +95,12 @@ public final class PocketClient implements ClientModInitializer {
                 java.awt.Desktop.getDesktop().browse(java.net.URI.create("ms-settings:network-wifi"));
             }catch(Exception ex){phone.info("Use your computer’s Wi-Fi settings");}
         };
-        phone.openVideos=()->{
-            try{java.awt.Desktop.getDesktop().open(phone.album.dir.resolve("videos").toFile());}
-            catch(Exception e){phone.info("Videos are in the pocket/videos folder");}
-        };
         phone.playVideo=file->{
             // A deliberate click opens only a local recording from this camera's own folder.
             try{
                 if(file.getParent().equals(phone.album.dir.resolve("videos"))&&!java.nio.file.Files.isSymbolicLink(file))
                     java.awt.Desktop.getDesktop().open(file.toFile());
             }catch(Exception e){phone.info("Open the recording from pocket/videos");}
-        };
-        phone.openFolder=()->{
-            try{java.awt.Desktop.getDesktop().open(dir.toFile());}
-            catch(Exception e){phone.info("Folder inside your game directory · pocket");}
         };
         phone.weatherUI.source=()->{
             if(mc.level==null||mc.player==null)return WeatherUI.Reading.unavailable();

@@ -120,6 +120,7 @@ final class CommunityApps {
         });
     }
     void local(Phone p,boolean builder){
+        if(!builder){p.folders.request(PocketFolders.Folder.APPS);return;}
         if(working)return;
         working=true;
         p.album.io.execute(()->{

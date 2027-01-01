@@ -43,7 +43,9 @@ final class SettingsUI {
                     ()->{p.volume=(p.volume+1)%5;p.album.set("volume",p.volume);p.ping(1);})
             )),
             new Group("PRIVACY",List.of(
-                route("blocked","Blocked contacts",""+p.net.blocked.size(),"privacy people blacklist",0x8e8e93,()->p.open("Blocked"))
+                route("blocked","Blocked contacts",p.net.online?Integer.toString(p.net.blocked.size()):"Offline","privacy people blacklist",0x8e8e93,()->p.open("Blocked")),
+                route("lock",PrivacyControls.PAGE,p.privacy.paused()?"Paused":"","security permissions microphone camera pause disconnect cloud stop sharing",0x24795a,()->p.open(PrivacyControls.PAGE)),
+                route("credits",AllowanceUI.PAGE,"Free plan","tokens usage allowance balance data packets cloud",0x087567,()->p.open(AllowanceUI.PAGE))
             )),
             new Group("DEVICE",List.of(
                 route("lock","Lock phone","","lock screen sleep",0x2787ed,p::lock),
@@ -74,7 +76,7 @@ final class SettingsUI {
             p.rect(15,y,330,64,12,p.tile);
             p.person(p.net.me,48,y+32,23);
             p.text(p.fit(p.displayPeer(p.net.me),246,-17),82,y+22,-17,p.ink);
-            p.text(p.net.online?(p.net.cloudMode?"Pocket Cloud   ·   "+Phone.formatNumber(p.net.number):"Connected"):"Offline",82,y+43,14,p.sub);
+            p.text(p.net.online?(p.net.cloudMode?"Pocket Cloud   ·   "+Phone.formatNumber(p.net.number):"Connected"):p.privacy.paused()?"Pocket Cloud paused":"Offline",82,y+43,14,p.sub);
             p.right("›",330,y+31,23,p.sub);
             if(y+64>TOP)p.hit(15,Math.max(TOP,y),330,y+64-Math.max(TOP,y),()->p.open("Wi-Fi"));
             y+=80;
@@ -153,6 +155,10 @@ final class SettingsUI {
         Graphics2D q=(Graphics2D)p.g.create();
         q.translate(x,y);q.setColor(Color.WHITE);q.setStroke(new BasicStroke(1.7f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
         switch(type){
+            case "credits" -> {
+                q.drawRoundRect(5,6,18,15,4,4);
+                q.drawLine(9,16,9,17);q.drawLine(14,13,14,17);q.drawLine(19,10,19,17);
+            }
             case "keys" -> {
                 q.drawRoundRect(4,7,20,14,3,3);
                 for(int row=0;row<2;row++)for(int k=0;k<5;k++)q.fillRect(7+3*k,10+row*3,2,2);

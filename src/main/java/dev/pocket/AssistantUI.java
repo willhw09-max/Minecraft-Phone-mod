@@ -223,8 +223,7 @@ final class AssistantUI {
     }
     static Path safeFolder(Path folder)throws java.io.IOException{Files.createDirectories(folder);Path root=folder.getParent().toRealPath();Path real=folder.toRealPath();if(Files.isSymbolicLink(folder)||!real.equals(root.resolve("models")))throw new java.io.IOException("Redirected model folder");return real;}
     void openFolder(Phone p){
-        try{Path folder=safeFolder(p.album.dir.resolve("models"));java.awt.Desktop.getDesktop().open(folder.toFile());}
-        catch(Exception e){p.info("Place GGUF files in your profile's pocket/models folder");}
+        p.folders.request(PocketFolders.Folder.MODELS);
     }
     void importSelected(Phone p){
         if(confirmImport==null||!available(p))return;
